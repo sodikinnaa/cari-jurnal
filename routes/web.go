@@ -31,4 +31,6 @@ func Web() {
 	route.Get("/api/journals/stats", journal.Stats)
 	route.Post("/api/journals/import", journal.Import)
 	route.Get("/api/settings", journal.Settings)
+	route.Put("/api/settings", journal.UpdateSettings)
+	route.Post("/api/sources/check", journal.CheckSources)
 }

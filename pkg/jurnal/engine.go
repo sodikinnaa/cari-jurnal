@@ -39,12 +39,15 @@ type Event struct {
 // (API terbuka, cari per jurnal, lalu dorking lewat mesin pencari web)
 // sampai jumlah artikel yang diminta tercapai atau semua langkah habis.
 type Engine struct {
-	Crossref *Crossref
-	OpenAlex *OpenAlex
-	Web      []WebSearcher
-	Client   *Client
-	Verifier *Verifier
-	Store    Store
+	// Unpaywall, bila diisi, dipakai untuk mengenali artikel open access
+	// yang tidak ditandai oleh sumbernya (filter "hanya open access").
+	Unpaywall *Unpaywall
+	Crossref  *Crossref
+	OpenAlex  *OpenAlex
+	Web       []WebSearcher
+	Client    *Client
+	Verifier  *Verifier
+	Store     Store
 	// SkipKnown: lewati artikel yang sudah ada di pustaka dari pencarian lain.
 	SkipKnown bool
 	// MaxRequests membatasi total permintaan per pencarian (bawaan 200).
@@ -196,16 +199,34 @@ func (e *Engine) pagesFrom(ctx context.Context, st *runState, src Source, base R
 }
 
 func (e *Engine) web(ctx context.Context, st *runState, w WebSearcher) error {
-	for _, query := range DorkQueries(st.q.Topic, st.q.Ranks) {
+	type call struct {
+		query string
+		page  int
+	}
+	var calls []call
+	if p, ok := w.(interface{ PlainQueries() bool }); ok && p.PlainQueries() {
+		// Portal jurnal (misalnya Garuda): topik apa adanya, beberapa halaman.
+		for page := 1; page <= 3; page++ {
+			calls = append(calls, call{st.q.Topic, page})
+		}
+	} else {
+		for _, q := range DorkQueries(st.q.Topic, st.q.Ranks) {
+			calls = append(calls, call{q, 0})
+		}
+	}
+	for _, c := range calls {
 		if st.done() {
 			return nil
 		}
 		if err := e.budget(st); err != nil {
 			return err
 		}
-		hits, err := w.SearchWeb(ctx, query, 0)
+		hits, err := w.SearchWeb(ctx, c.query, c.page)
 		if err != nil {
 			return err
+		}
+		if len(hits) == 0 && c.page > 0 {
+			return nil
 		}
 		for _, h := range hits {
 			if st.done() {
@@ -274,9 +295,6 @@ func (e *Engine) consider(ctx context.Context, st *runState, a Article) {
 	if q.YearTo > 0 && a.Year > q.YearTo {
 		return
 	}
-	if q.OnlyOA && !a.IsOA {
-		return
-	}
 	if len(a.ISSN) == 0 {
 		return
 	}
@@ -284,6 +302,23 @@ func (e *Engine) consider(ctx context.Context, st *runState, a Article) {
 		e.Verifier.Verify(ctx, &a)
 	}
 	if !q.Ranks.Accepts(a.Rank) {
+		return
+	}
+	if q.OnlyOA && !a.IsOA && e.Unpaywall != nil && a.DOI != "" {
+		// Sumber tidak menyebut open access; tanya Unpaywall dulu.
+		if err := e.budget(st); err == nil {
+			if isOA, locs, err := e.Unpaywall.Lookup(ctx, a.DOI); err == nil && isOA {
+				a.IsOA = true
+				for _, l := range locs {
+					if l.PDFURL != "" {
+						a.PDFURL = l.PDFURL
+						break
+					}
+				}
+			}
+		}
+	}
+	if q.OnlyOA && !a.IsOA {
 		return
 	}
 	if e.Store != nil {

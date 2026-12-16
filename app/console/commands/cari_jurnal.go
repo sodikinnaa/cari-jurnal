@@ -30,9 +30,9 @@ func (r *CariJurnal) Extend() command.Extend {
 	return command.Extend{
 		Category: "cari",
 		Flags: []command.Flag{
-			&command.StringFlag{Name: "topik", Aliases: []string{"t"}, Usage: "topik atau kata kunci", Required: true},
-			&command.IntFlag{Name: "jumlah", Aliases: []string{"n"}, Usage: "jumlah artikel yang dicari", Value: 20},
-			&command.StringFlag{Name: "jenis", Aliases: []string{"j"}, Usage: "misalnya scopus,sinta1-3 (kosong = SINTA/Scopus apa pun)"},
+			&command.StringFlag{Name: "topik", Aliases: []string{"t"}, Usage: "topik atau kata kunci (kosong = topik bawaan di Pengaturan)"},
+			&command.IntFlag{Name: "jumlah", Aliases: []string{"n"}, Usage: "jumlah artikel yang dicari (kosong = jumlah bawaan, 20)"},
+			&command.StringFlag{Name: "jenis", Aliases: []string{"j"}, Usage: "misalnya scopus,sinta1-3 atau q1-2 (kosong = jenis bawaan, atau SINTA/Scopus apa pun)"},
 			&command.IntFlag{Name: "dari", Usage: "tahun terbit paling awal"},
 			&command.IntFlag{Name: "sampai", Usage: "tahun terbit paling akhir"},
 			&command.BoolFlag{Name: "oa", Usage: "hanya artikel open access"},
@@ -44,14 +44,26 @@ func (r *CariJurnal) Handle(ctx console.Context) error {
 	if err := services.EnsureDatabase(); err != nil {
 		return err
 	}
-	filter, err := jurnal.ParseRankFilter(ctx.Option("jenis"))
+	jenis := ctx.Option("jenis")
+	if jenis == "" {
+		jenis = services.SettingString("default_ranks")
+	}
+	filter, err := jurnal.ParseRankFilter(jenis)
 	if err != nil {
 		ctx.Error(err.Error())
 		return nil
 	}
+	topic := strings.TrimSpace(ctx.Option("topik"))
+	if topic == "" {
+		topic = services.SettingString("default_topic")
+	}
+	target := ctx.OptionInt("jumlah")
+	if target <= 0 {
+		target = services.SettingInt("default_target", 20)
+	}
 	search := models.Search{
-		Topic: strings.TrimSpace(ctx.Option("topik")), Target: ctx.OptionInt("jumlah"), Ranks: filter.String(),
-		YearFrom: ctx.OptionInt("dari"), YearTo: ctx.OptionInt("sampai"), OnlyOA: ctx.OptionBool("oa"),
+		Topic: topic, Target: target, Ranks: filter.String(),
+		YearFrom: ctx.OptionInt("dari"), YearTo: ctx.OptionInt("sampai"), OnlyOA: ctx.OptionBool("oa") || services.SettingBool("default_only_oa", false),
 		Status: services.StatusWaiting,
 	}
 	q, _ := services.QueryOf(search)

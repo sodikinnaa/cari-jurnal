@@ -1,0 +1,9 @@
+# Pengaturan SearXNG untuk uji end to end di GitHub Actions saja.
+use_default_settings: true
+server:
+  secret_key: "uji-e2e-bukan-rahasia"
+  limiter: false
+search:
+  formats:
+    - html
+    - json

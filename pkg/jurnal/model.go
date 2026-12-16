@@ -48,6 +48,9 @@ type Rank struct {
 	Sinta int `json:"sinta"`
 	// Scopus bernilai true bila jurnal ada di daftar sumber Scopus yang aktif.
 	Scopus bool `json:"scopus"`
+	// Quartile adalah kuartil terbaik jurnal Scopus (1-4) dari SCImago
+	// Journal Rank, atau 0 bila belum diketahui.
+	Quartile int `json:"quartile"`
 }
 
 // Label menghasilkan teks singkat, misalnya "SINTA 2, Scopus".
@@ -57,7 +60,11 @@ func (r Rank) Label() string {
 		parts = append(parts, fmt.Sprintf("SINTA %d", r.Sinta))
 	}
 	if r.Scopus {
-		parts = append(parts, "Scopus")
+		if r.Quartile > 0 {
+			parts = append(parts, fmt.Sprintf("Scopus Q%d", r.Quartile))
+		} else {
+			parts = append(parts, "Scopus")
+		}
 	}
 	if len(parts) == 0 {
 		return "Belum terverifikasi"
@@ -74,15 +81,26 @@ type RankFilter struct {
 	Scopus bool `json:"scopus"`
 	// Sinta berisi tingkat SINTA yang diterima, misalnya [1 2 3].
 	Sinta []int `json:"sinta"`
+	// Quartiles membatasi jurnal Scopus ke kuartil tertentu, misalnya [1 2].
+	// Jurnal Scopus yang kuartilnya belum diketahui tidak lolos filter ini.
+	Quartiles []int `json:"quartiles"`
 }
 
 // Accepts memeriksa apakah peringkat cocok dengan filter.
 // Filter kosong berarti terima jurnal apa pun yang terindeks SINTA atau Scopus.
 func (f RankFilter) Accepts(r Rank) bool {
-	if !f.Scopus && len(f.Sinta) == 0 {
+	if !f.Scopus && len(f.Sinta) == 0 && len(f.Quartiles) == 0 {
 		return r.Known()
 	}
-	if f.Scopus && r.Scopus {
+	if len(f.Quartiles) > 0 {
+		if r.Scopus {
+			for _, q := range f.Quartiles {
+				if r.Quartile == q {
+					return true
+				}
+			}
+		}
+	} else if f.Scopus && r.Scopus {
 		return true
 	}
 	for _, s := range f.Sinta {
@@ -93,7 +111,8 @@ func (f RankFilter) Accepts(r Rank) bool {
 	return false
 }
 
-// ParseRankFilter membaca teks seperti "scopus,sinta1,sinta2" atau "sinta1-3".
+// ParseRankFilter membaca teks seperti "scopus,sinta1,sinta2", "sinta1-3"
+// atau "q1-2" (jurnal Scopus kuartil 1 sampai 2).
 func ParseRankFilter(s string) (RankFilter, error) {
 	var f RankFilter
 	for _, raw := range strings.Split(s, ",") {
@@ -106,30 +125,59 @@ func ParseRankFilter(s string) (RankFilter, error) {
 			f.Scopus = true
 		case p == "sinta":
 			f.Sinta = append(f.Sinta, 1, 2, 3, 4, 5, 6)
+		case strings.HasPrefix(p, "q") || strings.HasPrefix(p, "scopusq") || strings.HasPrefix(p, "scopus-q"):
+			body := strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(p, "scopus"), "-"), "q")
+			a, b, err := parseRange(body, raw)
+			if err != nil {
+				return f, err
+			}
+			if a < 1 || b > 4 || a > b {
+				return f, fmt.Errorf("kuartil harus Q1-Q4: %q", raw)
+			}
+			for i := a; i <= b; i++ {
+				f.Quartiles = appendUnique(f.Quartiles, i)
+			}
 		case strings.HasPrefix(p, "sinta") || strings.HasPrefix(p, "s"):
 			body := strings.TrimPrefix(strings.TrimPrefix(p, "sinta"), "s")
-			lo, hi := body, body
-			if i := strings.Index(body, "-"); i >= 0 {
-				lo, hi = body[:i], body[i+1:]
-			}
-			var a, b int
-			if _, err := fmt.Sscanf(lo, "%d", &a); err != nil {
-				return f, fmt.Errorf("jenis tidak dikenal: %q", raw)
-			}
-			if _, err := fmt.Sscanf(hi, "%d", &b); err != nil {
-				return f, fmt.Errorf("jenis tidak dikenal: %q", raw)
+			a, b, err := parseRange(body, raw)
+			if err != nil {
+				return f, err
 			}
 			if a < 1 || b > 6 || a > b {
 				return f, fmt.Errorf("tingkat SINTA harus 1-6: %q", raw)
 			}
 			for i := a; i <= b; i++ {
-				f.Sinta = append(f.Sinta, i)
+				f.Sinta = appendUnique(f.Sinta, i)
 			}
 		default:
 			return f, fmt.Errorf("jenis tidak dikenal: %q", raw)
 		}
 	}
 	return f, nil
+}
+
+func parseRange(body, raw string) (int, int, error) {
+	lo, hi := body, body
+	if i := strings.Index(body, "-"); i >= 0 {
+		lo, hi = body[:i], body[i+1:]
+	}
+	var a, b int
+	if _, err := fmt.Sscanf(lo, "%d", &a); err != nil {
+		return 0, 0, fmt.Errorf("jenis tidak dikenal: %q", raw)
+	}
+	if _, err := fmt.Sscanf(hi, "%d", &b); err != nil {
+		return 0, 0, fmt.Errorf("jenis tidak dikenal: %q", raw)
+	}
+	return a, b, nil
+}
+
+func appendUnique(list []int, v int) []int {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
 }
 
 // String mengembalikan bentuk teks filter (kebalikan ParseRankFilter).
@@ -140,6 +188,9 @@ func (f RankFilter) String() string {
 	}
 	for _, s := range f.Sinta {
 		parts = append(parts, fmt.Sprintf("sinta%d", s))
+	}
+	for _, q := range f.Quartiles {
+		parts = append(parts, fmt.Sprintf("q%d", q))
 	}
 	return strings.Join(parts, ",")
 }

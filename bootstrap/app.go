@@ -20,6 +20,7 @@ func Boot() contractsfoundation.Application {
 			return []console.Command{
 				&commands.CariJurnal{},
 				&commands.JurnalImpor{},
+				&commands.CekSumber{},
 			}
 		}).
 		WithProviders(Providers).

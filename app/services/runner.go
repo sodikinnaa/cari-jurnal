@@ -26,34 +26,80 @@ var (
 	running   = map[uint]context.CancelFunc{}
 )
 
-// NewEngine menyusun mesin pencari dari konfigurasi (.env / variabel lingkungan).
-func NewEngine(store jurnal.Store) *jurnal.Engine {
-	cfg := facades.Config()
+// NewClient membuat klien HTTP sesuai pengaturan (jeda per situs, email Crossref).
+func NewClient() *jurnal.Client {
 	client := jurnal.NewClient("")
-	if mail := cfg.GetString("carijurnal.crossref_mailto"); mail != "" {
+	if mail := SettingString("crossref_mailto"); mail != "" {
 		client.UserAgent += " mailto:" + mail
 	}
-	client.PerHost = time.Duration(cfg.GetInt("carijurnal.per_host_delay_ms", 1000)) * time.Millisecond
+	delay := SettingInt("per_host_delay_ms", 1000)
+	if delay < 500 {
+		delay = 500
+	}
+	client.PerHost = time.Duration(delay) * time.Millisecond
+	return client
+}
 
-	verifier := &jurnal.Verifier{Index: JournalStore{}}
-	if cfg.GetBool("carijurnal.sinta_online", true) {
-		verifier.Sinta = &jurnal.SintaWeb{Client: client}
+// UnpaywallEmail mengembalikan email untuk Unpaywall (kosong = tidak dipakai).
+func UnpaywallEmail() string {
+	if e := SettingString("unpaywall_email"); e != "" {
+		return e
+	}
+	return SettingString("crossref_mailto")
+}
+
+// Sources menyusun sumber data dari pengaturan. warn boleh nil.
+func Sources(client *jurnal.Client, store jurnal.Store, warn func(string)) (*jurnal.Engine, *jurnal.SintaWeb, *jurnal.Garuda) {
+	verifier := &jurnal.Verifier{Index: JournalStore{}, OnWarn: warn}
+	var sinta *jurnal.SintaWeb
+	if SettingBool("sinta_online", true) {
+		sinta = &jurnal.SintaWeb{Client: client}
+		verifier.Sinta = sinta
 	}
 	e := &jurnal.Engine{
-		Crossref:    &jurnal.Crossref{Client: client, Mailto: cfg.GetString("carijurnal.crossref_mailto"), BaseURL: cfg.GetString("carijurnal.crossref_api_url")},
-		OpenAlex:    &jurnal.OpenAlex{Client: client, APIKey: cfg.GetString("carijurnal.openalex_api_key")},
+		Crossref:    &jurnal.Crossref{Client: client, Mailto: SettingString("crossref_mailto"), BaseURL: SettingString("crossref_api_url")},
 		Client:      client,
 		Verifier:    verifier,
 		Store:       store,
-		MaxRequests: cfg.GetInt("carijurnal.max_requests", 200),
+		MaxRequests: SettingInt("max_requests", 200),
 	}
-	if key := cfg.GetString("carijurnal.brave_api_key"); key != "" {
-		e.Web = append(e.Web, &jurnal.Brave{Client: client, APIKey: key})
+	if key := SettingString("openalex_api_key"); key != "" {
+		e.OpenAlex = &jurnal.OpenAlex{Client: client, APIKey: key}
 	}
-	if u := cfg.GetString("carijurnal.searxng_url"); u != "" {
+	if mail := UnpaywallEmail(); mail != "" {
+		e.Unpaywall = &jurnal.Unpaywall{Client: client, Email: mail, BaseURL: SettingString("unpaywall_api_url")}
+	}
+	var garuda *jurnal.Garuda
+	if SettingBool("garuda", true) {
+		garuda = &jurnal.Garuda{Client: client, BaseURL: SettingString("garuda_url")}
+		e.Web = append(e.Web, garuda)
+	}
+	if u := SettingString("searxng_url"); u != "" {
 		e.Web = append(e.Web, &jurnal.SearXNG{Client: client, BaseURL: u})
 	}
+	if key := SettingString("brave_api_key"); key != "" {
+		e.Web = append(e.Web, &jurnal.Brave{Client: client, APIKey: key})
+	}
+	return e, sinta, garuda
+}
+
+// NewEngine menyusun mesin pencari dari pengaturan (halaman Pengaturan, lalu .env).
+func NewEngine(store jurnal.Store, warn func(string)) *jurnal.Engine {
+	e, _, _ := Sources(NewClient(), store, warn)
 	return e
+}
+
+// CheckSources mencoba setiap sumber dari jaringan komputer ini.
+func CheckSources(ctx context.Context) []jurnal.SourceCheck {
+	e, sinta, garuda := Sources(NewClient(), nil, nil)
+	if e.Verifier != nil {
+		e.Verifier.Sinta = nil
+	}
+	if sinta == nil {
+		// Tetap dicoba supaya pemakai tahu apakah situs SINTA bisa dijangkau.
+		sinta = &jurnal.SintaWeb{Client: e.Client}
+	}
+	return jurnal.CheckSources(ctx, e, sinta, garuda)
 }
 
 // QueryOf mengubah model Search menjadi jurnal.Query.
@@ -82,11 +128,17 @@ func Run(ctx context.Context, search *models.Search, emit func(jurnal.Event)) er
 			lines = lines[len(lines)-300:]
 		}
 	}
-	store := &ArticleStore{SearchID: search.ID, OnWarn: logLine}
-	if facades.Config().GetBool("carijurnal.download_pdf", true) {
-		store.PDF = &jurnal.PDFDownloader{Client: jurnal.NewClient(""), Dir: PDFDir()}
+	warn := func(msg string) {
+		logLine(msg)
+		if emit != nil {
+			emit(jurnal.Event{Kind: jurnal.EventWarn, Message: msg})
+		}
 	}
-	engine := NewEngine(store)
+	store := &ArticleStore{SearchID: search.ID, OnWarn: warn}
+	engine := NewEngine(store, warn)
+	if SettingBool("download_pdf", true) {
+		store.PDF = &jurnal.PDFDownloader{Client: jurnal.NewClient(""), Dir: PDFDir(), Unpaywall: engine.Unpaywall}
+	}
 
 	search.Status = StatusRunning
 	_ = facades.Orm().Query().Save(search)

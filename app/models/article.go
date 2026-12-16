@@ -31,6 +31,7 @@ type Article struct {
 	Source    string `json:"source"`
 	Sinta     int    `json:"sinta"`
 	Scopus    bool   `json:"scopus"`
+	Quartile  int    `json:"quartile"`
 }
 
 // FromJurnal mengubah artikel mesin menjadi model database.
@@ -47,7 +48,7 @@ func FromJurnal(searchID uint, a jurnal.Article) Article {
 		SearchID: searchID, Doi: jurnal.NormalizeDOI(a.DOI), TitleKey: jurnal.TitleKey(a.Title),
 		Title: a.Title, Authors: string(authors), Year: a.Year, Journal: a.Journal, Issn: issn,
 		Publisher: a.Publisher, Volume: a.Volume, Issue: a.Issue, Pages: a.Pages, Abstract: a.Abstract,
-		Url: a.URL, PdfUrl: a.PDFURL, IsOa: a.IsOA, Source: a.Source, Sinta: a.Rank.Sinta, Scopus: a.Rank.Scopus,
+		Url: a.URL, PdfUrl: a.PDFURL, IsOa: a.IsOA, Source: a.Source, Sinta: a.Rank.Sinta, Scopus: a.Rank.Scopus, Quartile: a.Rank.Quartile,
 	}
 }
 
@@ -65,7 +66,7 @@ func (m Article) ToJurnal() jurnal.Article {
 		DOI: m.Doi, Title: m.Title, Authors: authors, Year: m.Year, Journal: m.Journal, ISSN: issn,
 		Publisher: m.Publisher, Volume: m.Volume, Issue: m.Issue, Pages: m.Pages, Abstract: m.Abstract,
 		URL: m.Url, PDFURL: m.PdfUrl, IsOA: m.IsOa, Source: m.Source,
-		Rank: jurnal.Rank{Sinta: m.Sinta, Scopus: m.Scopus},
+		Rank: jurnal.Rank{Sinta: m.Sinta, Scopus: m.Scopus, Quartile: m.Quartile},
 	}
 }
 

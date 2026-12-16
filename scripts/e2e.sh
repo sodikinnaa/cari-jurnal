@@ -7,7 +7,10 @@
 #   1. impor daftar jurnal (CLI jurnal:impor)
 #   2. pencarian dari CLI (cari:jurnal): artikel tersimpan, BibTeX dan RIS benar,
 #      PDF open access terunduh
-#   3. server web: halaman, API pencarian, polling sampai selesai, ekspor
+#   3. impor daftar SJR dan filter kuartil Scopus (Q1)
+#   4. cek sumber dari jaringan ini (cek:sumber)
+#   5. server web: halaman, API pencarian, polling sampai selesai, ekspor,
+#      halaman Pengaturan (simpan, baca, kunci API tidak bocor)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,6 +25,10 @@ export OPEN_BROWSER=false
 export APP_PORT="$PORT"
 # Hasil yang bisa diulang: peringkat dari daftar uji, bukan dari situs SINTA.
 export SINTA_ONLINE="${SINTA_ONLINE:-false}"
+# Garuda tidak bisa dijangkau dari server GitHub (koneksi habis waktu); diuji
+# terpisah di job "situs Indonesia". Setel GARUDA=true untuk ikut diuji di sini.
+export GARUDA="${GARUDA:-false}"
+QTOPIC="${E2E_QTOPIC:-big data}"
 
 fail() { echo "::error::$*"; exit 1; }
 step() { echo; echo "==== $* ===="; }
@@ -70,13 +77,32 @@ done
 echo "PDF open access terunduh: $n_pdf"
 [ "$n_pdf" -ge 1 ] || fail "tidak ada PDF open access yang terunduh"
 
+step "Impor daftar SJR uji dan cari Scopus Q1: \"$QTOPIC\", 2 artikel"
+"$BIN" artisan jurnal:impor --berkas="$ROOT/testdata/e2e/sjr.csv" --jenis=sjr | tee "$WORK/impor-sjr.log"
+grep -q '2 ISSN' "$WORK/impor-sjr.log" || fail "impor SJR tidak membaca 2 ISSN"
+"$BIN" artisan cari:jurnal --topik="$QTOPIC" --jumlah=2 --jenis=q1 | tee "$WORK/cari-q1.log"
+QBIB="$(ls -t "$CARI_JURNAL_HOME"/ekspor/pencarian-*.bib | head -1)"
+[ "$QBIB" != "$BIB" ] || fail "pencarian Q1 tidak membuat berkas ekspor baru"
+n_q=$(grep -c '^@article{' "$QBIB" || true)
+echo "Artikel Scopus Q1: $n_q"
+[ "$n_q" -ge 2 ] || fail "pencarian Q1 hanya menemukan $n_q dari 2 artikel"
+grep -q 'Scopus Q1' "$QBIB" || fail "BibTeX tidak mencatat kuartil Q1"
+grep -q 'SINTA' "$QBIB" && fail "pencarian Q1 memuat artikel SINTA yang tidak diminta"
+
+step "Cek sumber dari jaringan ini"
+"$BIN" artisan cek:sumber | tee "$WORK/cek-sumber.log"
+grep -Eq '^OK +Crossref' "$WORK/cek-sumber.log" || fail "cek:sumber tidak melaporkan Crossref OK"
+
 step "Server web"
 "$BIN" > "$WORK/server.log" 2>&1 &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null || true' EXIT
 URL="http://127.0.0.1:$PORT"
 for _ in $(seq 1 60); do curl -fs "$URL/api/settings" >/dev/null 2>&1 && break; sleep 1; done
-curl -fs "$URL/" | grep -q 'Cari Jurnal' || { cat "$WORK/server.log"; fail "halaman utama tidak tampil"; }
+curl -fs "$URL/" > "$WORK/halaman.html"
+grep -q 'Cari Jurnal' "$WORK/halaman.html" || { cat "$WORK/server.log"; fail "halaman utama tidak tampil"; }
+grep -q 'id="settingsPage"' "$WORK/halaman.html" || fail "halaman Pengaturan tidak ada"
+grep -q 'value="q1"' "$WORK/halaman.html" || fail "pilihan kuartil Q1 tidak ada di formulir"
 curl -fs "$URL/api/settings" | jq .
 
 ID=$(curl -fs -X POST "$URL/api/searches" -H 'Content-Type: application/json' \
@@ -100,6 +126,29 @@ if [ -n "$pdf" ]; then
   curl -fs -o "$WORK/lewat-web.pdf" "$URL/pdf/$(basename "$pdf")" || fail "PDF tidak bisa dibuka lewat /pdf"
   head -c 4 "$WORK/lewat-web.pdf" | grep -q '%PDF' || fail "/pdf tidak mengirim berkas PDF"
 fi
+
+step "Halaman Pengaturan lewat API"
+put() { curl -s -o "$WORK/put.json" -w '%{http_code}' -X PUT "$URL/api/settings" -H 'Content-Type: application/json' -d "$1"; }
+code=$(put '{"default_topic":"uji e2e","default_target":7,"default_ranks":"sinta1-2,q1","openalex_api_key":"kunci-uji-rahasia"}')
+[ "$code" = 200 ] || { cat "$WORK/put.json"; fail "menyimpan pengaturan gagal ($code)"; }
+S="$(curl -fs "$URL/api/settings")"
+jq '.values' <<<"$S"
+[ "$(jq -r .values.default_target <<<"$S")" = 7 ] || fail "jumlah bawaan tidak tersimpan"
+[ "$(jq -r .values.default_ranks <<<"$S")" = "sinta1-2,q1" ] || fail "jenis bawaan tidak tersimpan"
+[ "$(jq -r .values.default_topic <<<"$S")" = "uji e2e" ] || fail "topik bawaan tidak tersimpan"
+[ "$(jq -r .values.openalex_api_key_set <<<"$S")" = true ] || fail "kunci OpenAlex tidak tercatat"
+grep -q 'kunci-uji-rahasia' <<<"$S" && fail "kunci API terkirim ke browser"
+code=$(put '{"default_ranks":"bukan-peringkat"}')
+[ "$code" = 422 ] || fail "isian jenis yang salah tidak ditolak ($code)"
+code=$(put '{"max_requests":5}')
+[ "$code" = 422 ] || fail "batas permintaan di bawah minimum tidak ditolak ($code)"
+code=$(put '{"openalex_api_key":null,"default_topic":null,"default_target":null,"default_ranks":null}')
+[ "$code" = 200 ] || fail "menghapus pengaturan gagal ($code)"
+grep -q 'kunci-uji-rahasia' "$CARI_JURNAL_HOME/settings.json" && fail "kunci API tidak terhapus"
+
+step "Cek sumber lewat API"
+curl -fs -X POST "$URL/api/sources/check" | tee "$WORK/cek-sumber.json" | jq -r '.sources[] | "\(.status)\t\(.name)\t\(.detail)"'
+[ "$(jq -r '.sources[] | select(.name=="Crossref") | .status' "$WORK/cek-sumber.json")" = ok ] || fail "API cek sumber tidak melaporkan Crossref OK"
 
 step "Hasil"
 echo "Semua uji end to end lulus."

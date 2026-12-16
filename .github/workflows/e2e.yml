@@ -1,7 +1,8 @@
 name: Uji end to end
 
-# Uji ke internet sungguhan: Crossref selalu; OpenAlex, Brave dan SearXNG
-# hanya bila secret OPENALEX_API_KEY, BRAVE_API_KEY atau SEARXNG_URL diisi.
+# Uji ke internet sungguhan: Crossref selalu; OpenAlex, Brave dan Unpaywall
+# hanya bila secret OPENALEX_API_KEY, BRAVE_API_KEY atau CROSSREF_MAILTO /
+# UNPAYWALL_EMAIL diisi. SearXNG dijalankan sendiri di dalam runner.
 on:
   push:
     branches: [main]
@@ -24,10 +25,11 @@ env:
   OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
   BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
   SEARXNG_URL: ${{ secrets.SEARXNG_URL }}
+  UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
 
 jobs:
   sumber:
-    name: Sumber data (Crossref, OpenAlex, Brave, SearXNG)
+    name: Sumber data (Crossref, PDF, Unpaywall, OpenAlex, Brave)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,21 +37,53 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test -tags live -count=1 -v -run 'Live(Crossref|OpenAlex|Brave|SearXNG)$' ./pkg/jurnal/
+      - run: go test -tags live -count=1 -v -run 'Live(Crossref|PDFFallback|Unpaywall|OpenAlex|Brave|SearXNG)$' ./pkg/jurnal/
 
-  sinta:
-    name: Cek halaman SINTA (eksperimental)
+  indonesia:
+    name: Situs Indonesia (SINTA, Garuda), eksperimental
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    # Situs SINTA bisa berubah atau menolak robot; kegagalan di sini
-    # ditandai tapi tidak menggagalkan seluruh uji.
+    timeout-minutes: 8
+    # Dari server GitHub, SINTA menjawab 403 dan Garuda tidak menjawab sama
+    # sekali. Kegagalan di sini ditandai tapi tidak menggagalkan seluruh uji.
+    # Dari jaringan Indonesia, cek dengan: cari-jurnal artisan cek:sumber
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test -tags live -count=1 -v -run 'LiveSinta$' ./pkg/jurnal/
+      - name: SINTA
+        run: go test -tags live -count=1 -v -timeout 3m -run 'LiveSinta$' ./pkg/jurnal/
+      - name: Garuda
+        if: always()
+        run: go test -tags live -count=1 -v -timeout 3m -run 'LiveGaruda$' ./pkg/jurnal/
+
+  searxng:
+    name: Dorking lewat SearXNG gratis, eksperimental
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # SearXNG dijalankan di dalam runner. Mesin pencari di baliknya kadang
+    # membatasi server GitHub, jadi hasilnya tidak menggagalkan seluruh uji.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Jalankan SearXNG
+        run: |
+          docker run -d --name searxng -p 8888:8080 \
+            -v "$PWD/testdata/searxng/settings.yml:/etc/searxng/settings.yml:ro" \
+            searxng/searxng:latest
+          for i in $(seq 1 60); do curl -fs http://localhost:8888/healthz >/dev/null && break; sleep 2; done
+          curl -fs 'http://localhost:8888/search?q=sistem+informasi&format=json' | jq '{jumlah: (.results | length), contoh: [.results[:3][] | .url]}'
+      - name: Uji dorking
+        env:
+          SEARXNG_URL: http://localhost:8888
+        run: go test -tags live -count=1 -v -run 'LiveSearXNG$' ./pkg/jurnal/
+      - name: Log SearXNG
+        if: always()
+        run: docker logs searxng 2>&1 | tail -40
 
   aplikasi:
     name: Aplikasi penuh (CLI, database, ekspor, PDF, server web)

@@ -25,6 +25,18 @@ func init() {
 		"max_requests": config.Env("MAX_REQUESTS", 200),
 		// Jeda minimum antar-permintaan ke host yang sama (milidetik).
 		"per_host_delay_ms": config.Env("PER_HOST_DELAY_MS", 1000),
+		// Cari juga di Garuda (garuda.kemdiktisaintek.go.id).
+		"garuda": config.Env("GARUDA", true),
+		// Alamat Garuda dan API Unpaywall (ganti hanya untuk mirror atau pengujian).
+		"garuda_url":        config.Env("GARUDA_URL", "https://garuda.kemdiktisaintek.go.id"),
+		"unpaywall_api_url": config.Env("UNPAYWALL_API_URL", "https://api.unpaywall.org"),
+		// Email untuk Unpaywall (mencari PDF open access legal). Kosong = pakai CROSSREF_MAILTO.
+		"unpaywall_email": config.Env("UNPAYWALL_EMAIL", ""),
+		// Isian bawaan formulir pencarian (bisa juga diubah di halaman Pengaturan).
+		"default_topic":   config.Env("DEFAULT_TOPIC", ""),
+		"default_target":  config.Env("DEFAULT_TARGET", 20),
+		"default_ranks":   config.Env("DEFAULT_RANKS", ""),
+		"default_only_oa": config.Env("DEFAULT_ONLY_OA", false),
 		// Buka browser otomatis saat aplikasi dijalankan.
 		"open_browser": config.Env("OPEN_BROWSER", true),
 	})

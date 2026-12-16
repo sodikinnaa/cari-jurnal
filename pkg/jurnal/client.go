@@ -100,7 +100,7 @@ func (c *Client) Stream(ctx context.Context, rawURL string) (*http.Response, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("%s: status %d", u.Host, resp.StatusCode)
+		return nil, &StatusError{Host: u.Host, Code: resp.StatusCode}
 	}
 	return resp, nil
 }
@@ -144,10 +144,29 @@ func (c *Client) do(ctx context.Context, rawURL string, header map[string]string
 			}
 			continue
 		default:
-			return nil, fmt.Errorf("%s: status %d", u.Host, resp.StatusCode)
+			return nil, &StatusError{Host: u.Host, Code: resp.StatusCode}
 		}
 	}
 	return nil, fmt.Errorf("%s: terlalu banyak permintaan, coba lagi nanti", u.Host)
+}
+
+// StatusError: server menjawab dengan kode selain 200.
+type StatusError struct {
+	Host string
+	Code int
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("%s: status %d", e.Host, e.Code) }
+
+// Blocked bernilai true bila galat menunjukkan situs menolak akses
+// otomatis (403) atau sedang membatasi (429). Mesin lalu berhenti memakai
+// situs itu, bukan mencoba menembusnya.
+func Blocked(err error) bool {
+	var se *StatusError
+	if errors.As(err, &se) {
+		return se.Code == http.StatusForbidden || se.Code == http.StatusTooManyRequests
+	}
+	return false
 }
 
 // Allowed memeriksa robots.txt untuk URL tersebut (aturan User-agent: *).

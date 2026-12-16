@@ -17,7 +17,7 @@ type JurnalImpor struct{}
 func (r *JurnalImpor) Signature() string { return "jurnal:impor" }
 
 func (r *JurnalImpor) Description() string {
-	return "Impor daftar jurnal Scopus (Scopus Source List) atau SINTA dari berkas .csv/.xlsx"
+	return "Impor daftar jurnal Scopus (Scopus Source List), SJR (kuartil) atau SINTA dari berkas .csv/.xlsx"
 }
 
 func (r *JurnalImpor) Extend() command.Extend {
@@ -25,7 +25,7 @@ func (r *JurnalImpor) Extend() command.Extend {
 		Category: "cari",
 		Flags: []command.Flag{
 			&command.StringFlag{Name: "berkas", Aliases: []string{"f"}, Usage: "path berkas .csv atau .xlsx", Required: true},
-			&command.StringFlag{Name: "jenis", Aliases: []string{"j"}, Usage: "scopus atau sinta", Required: true},
+			&command.StringFlag{Name: "jenis", Aliases: []string{"j"}, Usage: "scopus, sinta, atau sjr (daftar SCImago dengan kuartil Q1-Q4)", Required: true},
 		},
 	}
 }
@@ -34,9 +34,9 @@ func (r *JurnalImpor) Handle(ctx console.Context) error {
 	if err := services.EnsureDatabase(); err != nil {
 		return err
 	}
-	kind := jurnal.ListKind(ctx.Option("jenis"))
-	if kind != jurnal.ListScopus && kind != jurnal.ListSinta {
-		ctx.Error("jenis harus scopus atau sinta")
+	kind, err := jurnal.ParseListKind(ctx.Option("jenis"))
+	if err != nil {
+		ctx.Error(err.Error())
 		return nil
 	}
 	berkas := datahome.Resolve(ctx.Option("berkas"))

@@ -238,7 +238,7 @@ func TestPDFDownload(t *testing.T) {
 
 	ok := base
 	ok.PDFURL = srv.URL + "/ok.pdf"
-	path, err := d.Download(context.Background(), ok)
+	path, err := d.Download(context.Background(), &ok)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,18 +247,145 @@ func TestPDFDownload(t *testing.T) {
 	}
 	login := base
 	login.Title, login.PDFURL = "Lain", srv.URL+"/login"
-	if _, err := d.Download(context.Background(), login); err == nil {
+	if _, err := d.Download(context.Background(), &login); err == nil {
 		t.Error("halaman HTML seharusnya ditolak")
 	}
 	blocked := base
 	blocked.Title, blocked.PDFURL = "Blok", srv.URL+"/tertutup/a.pdf"
-	if _, err := d.Download(context.Background(), blocked); err != ErrDisallowed {
+	if _, err := d.Download(context.Background(), &blocked); err != ErrDisallowed {
 		t.Errorf("robots.txt diabaikan: %v", err)
 	}
 	paid := base
 	paid.IsOA = false
 	paid.PDFURL = srv.URL + "/ok.pdf"
-	if _, err := d.Download(context.Background(), paid); err != ErrNotOA {
+	if _, err := d.Download(context.Background(), &paid); err != ErrNotOA {
 		t.Error("artikel berbayar tidak boleh diunduh")
+	}
+}
+
+func TestPDFFallbacks(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/robots.txt":
+			http.NotFound(w, r)
+		case strings.HasPrefix(r.URL.Path, "/v2/"):
+			// Unpaywall: artikel ini open access di repositori.
+			fmt.Fprintf(w, `{"is_oa":true,"best_oa_location":{"url_for_pdf":null,"url":"%s/landing","license":"cc-by"},"oa_locations":[{"url_for_pdf":"%s/rusak.pdf","url":"%s/landing"}]}`, srv.URL, srv.URL, srv.URL)
+		case r.URL.Path == "/landing":
+			fmt.Fprint(w, `<html><head><meta name="citation_title" content="Judul"><meta name="citation_pdf_url" content="/article/view/7/9"></head></html>`)
+		case r.URL.Path == "/article/view/7/9":
+			fmt.Fprint(w, "<html>penampil PDF</html>")
+		case r.URL.Path == "/article/download/7/9":
+			fmt.Fprint(w, "%PDF-1.5 isi")
+		default:
+			fmt.Fprint(w, "<html>bukan pdf</html>")
+		}
+	}))
+	defer srv.Close()
+	c := NewClient("")
+	c.PerHost = time.Millisecond
+	d := &PDFDownloader{Client: c, Dir: t.TempDir(), Unpaywall: &Unpaywall{Client: c, Email: "uji@contoh.org", BaseURL: srv.URL}}
+	a := Article{Title: "Artikel Berbayar di Penerbit", DOI: "10.1234/abc", Year: 2021}
+	path, err := d.Download(context.Background(), &a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.IsOA || !strings.HasSuffix(a.PDFURL, "/article/download/7/9") {
+		t.Errorf("status OA atau tautan PDF tidak diperbarui: %+v", a)
+	}
+	if b, _ := os.ReadFile(path); !bytes.HasPrefix(b, []byte("%PDF")) {
+		t.Error("isi bukan PDF")
+	}
+
+	// Tanpa Unpaywall, artikel yang tidak open access tidak diunduh.
+	d.Unpaywall = nil
+	b := Article{Title: "Lain", DOI: "10.1234/def"}
+	if _, err := d.Download(context.Background(), &b); err != ErrNotOA {
+		t.Errorf("seharusnya ErrNotOA, dapat %v", err)
+	}
+}
+
+func TestQuartileFilter(t *testing.T) {
+	f, err := ParseRankFilter("q1-2,sinta1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.String() != "sinta1,q1,q2" {
+		t.Errorf("String() = %q", f.String())
+	}
+	cases := []struct {
+		r    Rank
+		want bool
+	}{
+		{Rank{Scopus: true, Quartile: 1}, true},
+		{Rank{Scopus: true, Quartile: 3}, false},
+		{Rank{Scopus: true}, false},
+		{Rank{Sinta: 1}, true},
+		{Rank{Sinta: 2}, false},
+	}
+	for _, c := range cases {
+		if got := f.Accepts(c.r); got != c.want {
+			t.Errorf("Accepts(%+v) = %v", c.r, got)
+		}
+	}
+	if (Rank{Scopus: true, Quartile: 2}).Label() != "Scopus Q2" {
+		t.Error("label kuartil salah")
+	}
+	if _, err := ParseRankFilter("q5"); err == nil {
+		t.Error("q5 seharusnya ditolak")
+	}
+	list, err := ImportCSV(strings.NewReader("Rank;Sourceid;Title;Type;Issn;SJR;SJR Best Quartile\n1;1;Jurnal A;journal;15424863, 00079235;10,5;Q1\n2;2;Seri Buku;book series;25800760;0,1;Q4\n"), ListSJR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].ISSN != "1542-4863" || list[1].ISSN != "0007-9235" || list[0].Quartile != 1 || !list[0].Scopus {
+		t.Errorf("impor SJR salah: %+v", list)
+	}
+}
+
+func TestSintaBlockedStopsLookups(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	c := NewClient("")
+	c.PerHost = time.Millisecond
+	var warns []string
+	v := &Verifier{Sinta: &SintaWeb{Client: c, BaseURL: srv.URL}, OnWarn: func(s string) { warns = append(warns, s) }}
+	for _, issn := range []string{"2580-0760", "2503-0477", "2460-0040"} {
+		a := Article{ISSN: []string{issn}}
+		v.Verify(context.Background(), &a)
+	}
+	if len(warns) != 1 {
+		t.Errorf("peringatan = %d, seharusnya 1", len(warns))
+	}
+	if calls > 2 { // robots.txt + satu halaman
+		t.Errorf("SINTA masih dihubungi %d kali setelah menolak", calls)
+	}
+}
+
+func TestParseGaruda(t *testing.T) {
+	page := `<div class="article-item">
+	  <a class="title-article" href="/documents/detail/123"><xmp>Sistem Informasi Akademik</xmp></a>
+	  <a href="https://ejournal.contoh.ac.id/index.php/jsi/article/view/45">Original Source</a>
+	  <a href="https://doi.org/10.29207/resti.v3i1.777">Check in Google Scholar</a>
+	  DOI: 10.1234/teks.saja
+	  <a href="/journal/view/99">Jurnal X</a>
+	</div>`
+	hits := parseGaruda(page, "https://garuda.kemdiktisaintek.go.id")
+	var urls []string
+	for _, h := range hits {
+		urls = append(urls, h.URL)
+	}
+	want := []string{
+		"https://ejournal.contoh.ac.id/index.php/jsi/article/view/45",
+		"https://doi.org/10.29207/resti.v3i1.777",
+		"https://doi.org/10.1234/teks.saja",
+	}
+	if strings.Join(urls, " ") != strings.Join(want, " ") {
+		t.Errorf("hasil Garuda:\n%v\nseharusnya\n%v", urls, want)
 	}
 }

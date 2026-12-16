@@ -118,7 +118,8 @@ func DorkQueries(topic string, f RankFilter) []string {
 	t := strings.TrimSpace(topic)
 	quoted := `"` + t + `"`
 	qs := []string{}
-	if len(f.Sinta) > 0 || (!f.Scopus && len(f.Sinta) == 0) {
+	scopus := f.Scopus || len(f.Quartiles) > 0
+	if len(f.Sinta) > 0 || (!scopus && len(f.Sinta) == 0) {
 		// Jurnal Indonesia umumnya memakai OJS: URL /index.php/<jurnal>/article/view/<id>.
 		qs = append(qs,
 			quoted+` inurl:"article/view" site:ac.id`,
@@ -128,7 +129,7 @@ func DorkQueries(topic string, f RankFilter) []string {
 			quoted+` filetype:pdf site:ac.id jurnal`,
 		)
 	}
-	if f.Scopus || (!f.Scopus && len(f.Sinta) == 0) {
+	if scopus || len(f.Sinta) == 0 {
 		qs = append(qs,
 			quoted+` "doi.org" journal article`,
 			quoted+` site:sciencedirect.com OR site:springer.com OR site:mdpi.com OR site:tandfonline.com`,

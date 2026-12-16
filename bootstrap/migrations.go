@@ -9,5 +9,6 @@ import (
 func Migrations() []schema.Migration {
 	return []schema.Migration{
 		&migrations.M20261216000001CreateCariJurnalTables{},
+		&migrations.M20261217000001AddQuartileColumns{},
 	}
 }

@@ -28,9 +28,9 @@ func (r *JournalController) Stats(ctx http.Context) http.Response {
 
 // Import menerima berkas daftar jurnal (.csv atau .xlsx) jenis scopus/sinta.
 func (r *JournalController) Import(ctx http.Context) http.Response {
-	kind := jurnal.ListKind(ctx.Request().Input("kind"))
-	if kind != jurnal.ListScopus && kind != jurnal.ListSinta {
-		return ctx.Response().Json(http.StatusUnprocessableEntity, http.Json{"error": "jenis daftar harus scopus atau sinta"})
+	kind, err := jurnal.ParseListKind(ctx.Request().Input("kind"))
+	if err != nil {
+		return ctx.Response().Json(http.StatusUnprocessableEntity, http.Json{"error": err.Error()})
 	}
 	file, err := ctx.Request().File("file")
 	if err != nil {
@@ -62,18 +62,43 @@ func (r *JournalController) Import(ctx http.Context) http.Response {
 	return ctx.Response().Success().Json(http.Json{"imported": n})
 }
 
-// Settings menampilkan sumber yang aktif (tanpa membocorkan kunci API).
+// Settings menampilkan pengaturan dan sumber yang aktif. Kunci API tidak
+// pernah dikirim ke browser, hanya keterangan sudah diisi atau belum.
 func (r *JournalController) Settings(ctx http.Context) http.Response {
-	cfg := facades.Config()
-	return ctx.Response().Success().Json(http.Json{
+	return ctx.Response().Success().Json(settingsPayload())
+}
+
+func settingsPayload() http.Json {
+	return http.Json{
 		"data_dir":        services.DataDir(),
 		"pdf_dir":         services.PDFDir(),
+		"definitions":     services.Settings,
+		"values":          services.SettingsView(),
 		"crossref":        true,
-		"crossref_polite": cfg.GetString("carijurnal.crossref_mailto") != "",
-		"openalex":        cfg.GetString("carijurnal.openalex_api_key") != "",
-		"brave":           cfg.GetString("carijurnal.brave_api_key") != "",
-		"searxng":         cfg.GetString("carijurnal.searxng_url") != "",
-		"sinta_online":    cfg.GetBool("carijurnal.sinta_online", true),
-		"download_pdf":    cfg.GetBool("carijurnal.download_pdf", true),
-	})
+		"crossref_polite": services.SettingString("crossref_mailto") != "",
+		"unpaywall":       services.UnpaywallEmail() != "",
+		"openalex":        services.SettingString("openalex_api_key") != "",
+		"brave":           services.SettingString("brave_api_key") != "",
+		"searxng":         services.SettingString("searxng_url") != "",
+		"garuda":          services.SettingBool("garuda", true),
+		"sinta_online":    services.SettingBool("sinta_online", true),
+		"download_pdf":    services.SettingBool("download_pdf", true),
+	}
+}
+
+// UpdateSettings menyimpan perubahan dari halaman Pengaturan.
+func (r *JournalController) UpdateSettings(ctx http.Context) http.Response {
+	var body map[string]any
+	if err := ctx.Request().Bind(&body); err != nil {
+		return ctx.Response().Json(http.StatusBadRequest, http.Json{"error": "format pengaturan tidak terbaca"})
+	}
+	if err := services.UpdateSettings(body); err != nil {
+		return ctx.Response().Json(http.StatusUnprocessableEntity, http.Json{"error": err.Error()})
+	}
+	return ctx.Response().Success().Json(settingsPayload())
+}
+
+// CheckSources mencoba setiap sumber dari jaringan komputer ini.
+func (r *JournalController) CheckSources(ctx http.Context) http.Response {
+	return ctx.Response().Success().Json(http.Json{"sources": services.CheckSources(ctx.Context())})
 }

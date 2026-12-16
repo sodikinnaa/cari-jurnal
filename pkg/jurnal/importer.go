@@ -20,7 +20,19 @@ const (
 	ListScopus ListKind = "scopus"
 	// ListSinta: daftar jurnal SINTA (kolom nama, ISSN, dan peringkat S1-S6).
 	ListSinta ListKind = "sinta"
+	// ListSJR: daftar SCImago Journal Rank (scimagojr.com, berkas .csv
+	// berpemisah titik koma). Berisi jurnal Scopus beserta kuartilnya.
+	ListSJR ListKind = "sjr"
 )
+
+// ParseListKind membaca jenis daftar dari teks.
+func ParseListKind(s string) (ListKind, error) {
+	switch k := ListKind(strings.ToLower(strings.TrimSpace(s))); k {
+	case ListScopus, ListSinta, ListSJR:
+		return k, nil
+	}
+	return "", fmt.Errorf("jenis daftar harus scopus, sinta, atau sjr")
+}
 
 // ImportFile membaca daftar jurnal dari berkas .csv atau .xlsx.
 func ImportFile(path string, kind ListKind) ([]JournalInfo, error) {
@@ -82,13 +94,15 @@ func ImportRows(rows [][]string, kind ListKind) ([]JournalInfo, error) {
 	if len(rows) < 2 {
 		return nil, fmt.Errorf("berkas kosong")
 	}
-	nameCol, rankCol, activeCol, typeCol := -1, -1, -1, -1
+	nameCol, rankCol, activeCol, typeCol, quartCol := -1, -1, -1, -1, -1
 	var issnCols []int
 	for i, h := range rows[0] {
 		h = strings.ToLower(strings.TrimSpace(h))
 		switch {
 		case strings.Contains(h, "issn"):
 			issnCols = append(issnCols, i)
+		case quartCol < 0 && strings.Contains(h, "quartile"):
+			quartCol = i
 		case nameCol < 0 && (h == "source title" || h == "title" || h == "name" || h == "nama" ||
 			h == "nama jurnal" || h == "journal" || h == "journal name" || h == "judul"):
 			nameCol = i
@@ -97,7 +111,7 @@ func ImportRows(rows [][]string, kind ListKind) ([]JournalInfo, error) {
 			rankCol = i
 		case activeCol < 0 && strings.Contains(h, "active"):
 			activeCol = i
-		case typeCol < 0 && h == "source type":
+		case typeCol < 0 && (h == "source type" || h == "type"):
 			typeCol = i
 		}
 	}
@@ -115,7 +129,7 @@ func ImportRows(rows [][]string, kind ListKind) ([]JournalInfo, error) {
 	}
 	var out []JournalInfo
 	for _, row := range rows[1:] {
-		if kind == ListScopus {
+		if kind == ListScopus || kind == ListSJR {
 			if a := strings.ToLower(cell(row, activeCol)); a != "" && strings.HasPrefix(a, "inactive") {
 				continue
 			}
@@ -127,6 +141,11 @@ func ImportRows(rows [][]string, kind ListKind) ([]JournalInfo, error) {
 		switch kind {
 		case ListScopus:
 			info.Scopus = true
+			info.Quartile = parseQuartile(cell(row, quartCol))
+		case ListSJR:
+			// SJR dihitung dari data Scopus, jadi semua isinya jurnal Scopus.
+			info.Scopus = true
+			info.Quartile = parseQuartile(cell(row, quartCol))
 		case ListSinta:
 			info.Sinta = parseSintaLevel(cell(row, rankCol))
 			if info.Sinta == 0 {
@@ -134,19 +153,29 @@ func ImportRows(rows [][]string, kind ListKind) ([]JournalInfo, error) {
 			}
 		}
 		for _, c := range issnCols {
-			issn := cell(row, c)
-			// Daftar Scopus menulis ISSN tanpa tanda hubung, kadang kehilangan nol di depan.
-			if len(issn) > 0 && len(issn) < 8 && !strings.Contains(issn, "-") {
-				issn = strings.Repeat("0", 8-len(issn)) + issn
-			}
-			if n := NormalizeISSN(issn); n != "" {
-				j := info
-				j.ISSN = n
-				out = append(out, j)
+			// SJR menulis beberapa ISSN dalam satu sel: "15424863, 00079235".
+			for _, issn := range strings.FieldsFunc(cell(row, c), func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+				// Daftar Scopus menulis ISSN tanpa tanda hubung, kadang kehilangan nol di depan.
+				if len(issn) > 0 && len(issn) < 8 && !strings.Contains(issn, "-") {
+					issn = strings.Repeat("0", 8-len(issn)) + issn
+				}
+				if n := NormalizeISSN(issn); n != "" {
+					j := info
+					j.ISSN = n
+					out = append(out, j)
+				}
 			}
 		}
 	}
 	return out, nil
+}
+
+func parseQuartile(s string) int {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if len(s) == 2 && s[0] == 'Q' && s[1] >= '1' && s[1] <= '4' {
+		return int(s[1] - '0')
+	}
+	return 0
 }
 
 func parseSintaLevel(s string) int {

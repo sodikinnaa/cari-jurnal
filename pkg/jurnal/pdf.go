@@ -22,6 +22,8 @@ type PDFDownloader struct {
 	Dir    string
 	// MaxBytes batas ukuran satu PDF (bawaan 50 MB).
 	MaxBytes int64
+	// Unpaywall, bila diisi, dipakai untuk mencari salinan open access lain.
+	Unpaywall *Unpaywall
 }
 
 // FileName membuat nama berkas yang rapi: Penulis-Tahun-Judul.pdf
@@ -45,28 +47,112 @@ func FileName(a Article) string {
 	return name + ".pdf"
 }
 
-// Download mengunduh PDF dan mengembalikan path berkasnya.
-func (d *PDFDownloader) Download(ctx context.Context, a Article) (string, error) {
-	if !a.IsOA || a.PDFURL == "" {
+// Download mencari dan mengunduh PDF open access, lalu mengembalikan path
+// berkasnya. Urutan percobaan:
+//  1. tautan PDF dari sumber (misalnya Crossref) bila artikel open access;
+//  2. lokasi open access dari Unpaywall (bila email diisi), yang juga bisa
+//     menandai artikel sebagai open access;
+//  3. tag citation_pdf_url di halaman artikel.
+//
+// Artikel yang tidak open access tidak diunduh. Status open access dan
+// tautan PDF yang berhasil disimpan kembali ke a.
+func (d *PDFDownloader) Download(ctx context.Context, a *Article) (string, error) {
+	var pdfs, pages []string
+	add := func(list *[]string, u string) {
+		u = strings.TrimSpace(u)
+		if u == "" {
+			return
+		}
+		for _, x := range *list {
+			if x == u {
+				return
+			}
+		}
+		*list = append(*list, u)
+	}
+	if a.IsOA && a.PDFURL != "" {
+		add(&pdfs, a.PDFURL)
+		// OJS: halaman "view" galeri PDF punya padanan "download" berisi berkasnya.
+		if strings.Contains(a.PDFURL, "/article/view/") {
+			add(&pdfs, strings.Replace(a.PDFURL, "/article/view/", "/article/download/", 1))
+		}
+	}
+	if d.Unpaywall != nil && a.DOI != "" {
+		if isOA, locs, err := d.Unpaywall.Lookup(ctx, a.DOI); err == nil && isOA {
+			a.IsOA = true
+			for _, l := range locs {
+				add(&pdfs, l.PDFURL)
+				add(&pages, l.PageURL)
+			}
+		}
+	}
+	if !a.IsOA {
 		return "", ErrNotOA
+	}
+	add(&pages, a.URL)
+	if a.DOI != "" {
+		add(&pages, "https://doi.org/"+a.DOI)
 	}
 	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(d.Dir, FileName(a))
+	path := filepath.Join(d.Dir, FileName(*a))
 	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
 		return path, nil
 	}
-	ok, err := d.Client.Allowed(ctx, a.PDFURL)
+
+	var lastErr error = fmt.Errorf("tidak ada tautan PDF")
+	tried := 0
+	try := func(u string) bool {
+		if tried >= 6 {
+			return false
+		}
+		tried++
+		if err := d.fetch(ctx, u, path); err != nil {
+			lastErr = err
+			return false
+		}
+		a.PDFURL = u
+		return true
+	}
+	for _, u := range pdfs {
+		if try(u) {
+			return path, nil
+		}
+	}
+	// Cadangan: baca tautan PDF dari tag meta halaman artikel.
+	for _, page := range pages {
+		if tried >= 6 || strings.HasSuffix(strings.ToLower(page), ".pdf") {
+			continue
+		}
+		body, err := d.Client.GetPage(ctx, page)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if m := ParseCitationMeta(body, page); m != nil && m.PDFURL != "" {
+			if try(m.PDFURL) {
+				return path, nil
+			}
+			if strings.Contains(m.PDFURL, "/article/view/") && try(strings.Replace(m.PDFURL, "/article/view/", "/article/download/", 1)) {
+				return path, nil
+			}
+		}
+	}
+	return "", lastErr
+}
+
+func (d *PDFDownloader) fetch(ctx context.Context, rawURL, path string) error {
+	ok, err := d.Client.Allowed(ctx, rawURL)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !ok {
-		return "", ErrDisallowed
+		return ErrDisallowed
 	}
-	resp, err := d.Client.Stream(ctx, a.PDFURL)
+	resp, err := d.Client.Stream(ctx, rawURL)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer resp.Body.Close()
 	max := d.MaxBytes
@@ -76,22 +162,22 @@ func (d *PDFDownloader) Download(ctx context.Context, a Article) (string, error)
 	br := bufio.NewReader(io.LimitReader(resp.Body, max+1))
 	head, _ := br.Peek(5)
 	if !bytes.HasPrefix(head, []byte("%PDF")) {
-		return "", fmt.Errorf("tautan bukan berkas PDF (mungkin halaman login atau paywall)")
+		return fmt.Errorf("tautan bukan berkas PDF (mungkin halaman baca online, login, atau paywall)")
 	}
 	tmp := path + ".part"
 	f, err := os.Create(tmp)
 	if err != nil {
-		return "", err
+		return err
 	}
 	n, err := io.Copy(f, br)
 	f.Close()
 	if err != nil {
 		os.Remove(tmp)
-		return "", err
+		return err
 	}
 	if n > max {
 		os.Remove(tmp)
-		return "", fmt.Errorf("PDF lebih besar dari batas %d MB", max>>20)
+		return fmt.Errorf("PDF lebih besar dari batas %d MB", max>>20)
 	}
-	return path, os.Rename(tmp, path)
+	return os.Rename(tmp, path)
 }

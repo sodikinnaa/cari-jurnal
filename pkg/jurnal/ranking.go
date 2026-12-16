@@ -15,6 +15,8 @@ type JournalInfo struct {
 	Name   string `json:"name"`
 	Sinta  int    `json:"sinta"`
 	Scopus bool   `json:"scopus"`
+	// Quartile: kuartil terbaik SCImago (1-4), 0 bila belum diketahui.
+	Quartile int `json:"quartile"`
 	// Origin mencatat asal data: "scopus-list", "sinta-list", "sinta-web".
 	Origin string `json:"origin"`
 }
@@ -76,7 +78,7 @@ func (m *MemoryIndex) Journals(_ context.Context, f RankFilter, topic string, li
 	defer m.mu.RUnlock()
 	var match []JournalInfo
 	for _, j := range m.data {
-		if f.Accepts(Rank{Sinta: j.Sinta, Scopus: j.Scopus}) && NameMatchesTopic(j.Name, topic) {
+		if f.Accepts(j.Rank()) && NameMatchesTopic(j.Name, topic) {
 			match = append(match, j)
 		}
 	}
@@ -110,6 +112,9 @@ func NameMatchesTopic(name, topic string) bool {
 	return false
 }
 
+// Rank mengubah data jurnal menjadi peringkat artikel.
+func (j JournalInfo) Rank() Rank { return Rank{Sinta: j.Sinta, Scopus: j.Scopus, Quartile: j.Quartile} }
+
 // MergeJournal menggabungkan dua catatan jurnal yang sama.
 func MergeJournal(a, b JournalInfo) JournalInfo {
 	if a.ISSN == "" {
@@ -122,6 +127,9 @@ func MergeJournal(a, b JournalInfo) JournalInfo {
 		a.Sinta = b.Sinta
 	}
 	a.Scopus = a.Scopus || b.Scopus
+	if b.Quartile > 0 {
+		a.Quartile = b.Quartile
+	}
 	if a.Origin == "" {
 		a.Origin = b.Origin
 	} else if b.Origin != "" && !strings.Contains(a.Origin, b.Origin) {
@@ -135,8 +143,11 @@ type Verifier struct {
 	Index JournalIndex
 	// Sinta, bila diisi, dipakai untuk mengecek ISSN yang belum ada di indeks.
 	Sinta *SintaWeb
-	mu    sync.Mutex
-	miss  map[string]bool
+	// OnWarn menerima pesan bila situs SINTA tidak bisa dipakai.
+	OnWarn func(string)
+	mu     sync.Mutex
+	miss   map[string]bool
+	down   bool
 }
 
 // Verify mengisi peringkat artikel. Urutan: indeks lokal (daftar Scopus dan
@@ -144,7 +155,7 @@ type Verifier struct {
 func (v *Verifier) Verify(ctx context.Context, a *Article) {
 	if v.Index != nil {
 		if j, ok := v.Index.Lookup(ctx, a.ISSN); ok {
-			a.Rank = Rank{Sinta: j.Sinta, Scopus: j.Scopus}
+			a.Rank = j.Rank()
 			if a.Rank.Sinta > 0 || v.Sinta == nil {
 				return
 			}
@@ -158,13 +169,25 @@ func (v *Verifier) Verify(ctx context.Context, a *Article) {
 		if v.miss == nil {
 			v.miss = map[string]bool{}
 		}
-		skip := v.miss[issn]
+		skip := v.miss[issn] || v.down
 		v.mu.Unlock()
 		if skip {
 			continue
 		}
 		level, name, err := v.Sinta.Lookup(ctx, issn)
 		if err != nil {
+			if Blocked(err) {
+				// Situs SINTA menolak akses otomatis dari jaringan ini.
+				// Hentikan pengecekan online untuk sisa pencarian.
+				v.mu.Lock()
+				first := !v.down
+				v.down = true
+				v.mu.Unlock()
+				if first && v.OnWarn != nil {
+					v.OnWarn("Situs SINTA menolak akses otomatis (" + err.Error() + "). Pengecekan online dihentikan; impor daftar jurnal SINTA supaya peringkat tetap terbaca.")
+				}
+				return
+			}
 			continue
 		}
 		info := JournalInfo{ISSN: issn, Name: name, Sinta: level, Origin: "sinta-web"}

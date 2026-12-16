@@ -43,6 +43,16 @@
   pre.log { max-height:180px; overflow:auto; background:rgba(127,127,127,.08); padding:10px; border-radius:8px; font-size:12px; white-space:pre-wrap; }
   a { color:var(--accent); }
   .actions { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; }
+  nav.tabs { display:flex; gap:6px; padding:8px 24px 0; }
+  nav.tabs button { background:transparent; color:var(--muted); border:1px solid var(--line); }
+  nav.tabs button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .hidden { display:none !important; }
+  #settingsPage { padding:16px 24px 32px; max-width:820px; }
+  .field { margin-bottom:12px; }
+  .field .help { color:var(--muted); font-size:13px; margin-top:3px; }
+  .ok { color:var(--ok); }
+  .badge.q { color:var(--accent); border-color:var(--accent); }
+  table.src td { padding:6px; }
 </style>
 </head>
 <body>
@@ -50,7 +60,11 @@
   <h1>Cari Jurnal</h1>
   <p>Cari artikel dari jurnal terindeks SINTA dan Scopus secara otomatis. Semua data tersimpan di laptopmu.</p>
 </header>
-<main>
+<nav class="tabs">
+  <button type="button" class="active" data-tab="main">Cari</button>
+  <button type="button" data-tab="settingsPage">Pengaturan</button>
+</nav>
+<main id="main">
   <section>
     <div class="card">
       <h2>Pencarian baru</h2>
@@ -69,6 +83,14 @@
           <label><input type="checkbox" value="sinta5"> SINTA 5</label>
           <label><input type="checkbox" value="sinta6"> SINTA 6</label>
         </div>
+        <label>Kuartil Scopus (opsional)</label>
+        <div class="checks" id="quartiles">
+          <label><input type="checkbox" value="q1"> Q1</label>
+          <label><input type="checkbox" value="q2"> Q2</label>
+          <label><input type="checkbox" value="q3"> Q3</label>
+          <label><input type="checkbox" value="q4"> Q4</label>
+        </div>
+        <div class="muted">Kalau ada kuartil yang dicentang, jurnal Scopus hanya diterima dari kuartil itu. Kuartil terbaca dari daftar SJR yang diimpor.</div>
         <label>Tahun terbit</label>
         <div class="row">
           <input type="number" id="yearFrom" placeholder="dari" min="1900" max="2100">
@@ -88,10 +110,10 @@
     <div class="card">
       <h2>Daftar jurnal lokal</h2>
       <p class="muted" id="stats">Memuat...</p>
-      <p class="muted">Impor "Scopus Source List" dari Elsevier atau daftar jurnal SINTA (CSV/XLSX) supaya verifikasi peringkat lebih lengkap dan cepat.</p>
+      <p class="muted">Impor "Scopus Source List" dari Elsevier, daftar SJR dari scimagojr.com (untuk kuartil Q1-Q4), atau daftar jurnal SINTA (CSV/XLSX) supaya verifikasi peringkat lebih lengkap dan cepat.</p>
       <form id="importForm">
         <div class="row">
-          <select id="kind"><option value="scopus">Daftar Scopus</option><option value="sinta">Daftar SINTA</option></select>
+          <select id="kind"><option value="scopus">Daftar Scopus</option><option value="sjr">Daftar SJR (kuartil Scopus)</option><option value="sinta">Daftar SINTA</option></select>
         </div>
         <div style="margin:8px 0"><input type="file" id="file" accept=".csv,.xlsx,.tsv,.txt" required></div>
         <button type="submit" class="ghost">Impor</button>
@@ -101,6 +123,7 @@
     <div class="card">
       <h2>Sumber aktif</h2>
       <div id="settings" class="muted">Memuat...</div>
+      <div style="margin-top:8px"><button type="button" class="ghost" data-goto="settingsPage">Ubah pengaturan</button></div>
     </div>
   </section>
   <section>
@@ -109,6 +132,21 @@
     </div>
   </section>
 </main>
+<div id="settingsPage" class="hidden">
+  <div class="card">
+    <h2>Pengaturan</h2>
+    <p class="muted">Tersimpan di folder data aplikasi dan menggantikan isian berkas .env. Kunci API tidak pernah ditampilkan lagi setelah disimpan; kosongkan untuk membiarkannya seperti semula.</p>
+    <form id="settingsForm"></form>
+    <div class="actions"><button type="button" id="saveSettings">Simpan pengaturan</button></div>
+    <div class="err" id="settingsMsg"></div>
+  </div>
+  <div class="card">
+    <h2>Cek sumber dari jaringan ini</h2>
+    <p class="muted">Situs SINTA dan Garuda kadang menolak akses dari luar Indonesia atau dari server. Cek di sini untuk melihat sumber mana yang bisa dijangkau dari komputermu.</p>
+    <button type="button" class="ghost" id="checkSources">Cek sekarang</button>
+    <div id="sourceResult" style="margin-top:10px"></div>
+  </div>
+</div>
 <script>
 const $ = (s) => document.querySelector(s);
 let current = null, timer = null;
@@ -123,12 +161,13 @@ async function api(path, opts) {
 function rankBadges(a) {
   let out = "";
   if (a.scopus) out += '<span class="badge scopus">Scopus</span>';
+  if (a.quartile > 0) out += '<span class="badge q">Q' + a.quartile + '</span>';
   if (a.sinta > 0) out += '<span class="badge sinta">SINTA ' + a.sinta + '</span>';
   return out;
 }
 function rankText(r) {
   if (!r) return "SINTA/Scopus apa pun";
-  return r.split(",").map(x => x === "scopus" ? "Scopus" : x.replace("sinta", "S")).join(", ");
+  return r.split(",").map(x => x === "scopus" ? "Scopus" : x.startsWith("q") ? "Scopus " + x.toUpperCase() : x.replace("sinta", "S")).join(", ");
 }
 
 async function loadHistory() {
@@ -182,7 +221,7 @@ async function show(id) {
 $("#form").onsubmit = async (e) => {
   e.preventDefault();
   $("#formErr").textContent = "";
-  const ranks = [...document.querySelectorAll("#ranks input:checked")].map(x => x.value).join(",");
+  const ranks = [...document.querySelectorAll("#ranks input:checked, #quartiles input:checked")].map(x => x.value).join(",");
   const body = {
     topic: $("#topic").value, target: +$("#target").value, ranks,
     year_from: +$("#yearFrom").value || 0, year_to: +$("#yearTo").value || 0, only_oa: $("#onlyOA").checked,
@@ -212,18 +251,103 @@ async function loadStats() {
   const s = await api("/api/journals/stats");
   $("#stats").textContent = `${s.total} ISSN tersimpan (${s.scopus} Scopus, ${s.sinta} SINTA).`;
 }
+let settingsData = null, prefilled = false;
 async function loadSettings() {
   const s = await api("/api/settings");
+  settingsData = s;
   const on = (b) => b ? "aktif" : "belum diatur";
   $("#settings").innerHTML = `
     Crossref: aktif${s.crossref_polite ? " (polite pool)" : ""}<br>
+    Garuda: ${s.garuda ? "aktif" : "mati"}<br>
+    Unpaywall (cari PDF open access): ${s.unpaywall ? "aktif" : "isi email di Pengaturan"}<br>
     OpenAlex: ${on(s.openalex)}<br>
     Brave Search (dorking): ${on(s.brave)}<br>
     SearXNG (dorking): ${on(s.searxng)}<br>
     Cek SINTA online: ${s.sinta_online ? "aktif" : "mati"}<br>
     Unduh PDF open access: ${s.download_pdf ? "aktif" : "mati"}<br>
     Folder data: <code>${esc(s.data_dir)}</code>`;
+  renderSettingsForm(s);
+  if (!prefilled) { prefilled = true; prefillSearch(s.values || {}); }
 }
+function prefillSearch(v) {
+  if (v.default_topic && !$("#topic").value) $("#topic").value = v.default_topic;
+  if (v.default_target > 0) $("#target").value = v.default_target;
+  if (v.default_only_oa) $("#onlyOA").checked = true;
+  if (v.default_ranks) {
+    const tokens = new Set(expandRanks(v.default_ranks));
+    document.querySelectorAll("#ranks input, #quartiles input").forEach(x => x.checked = tokens.has(x.value));
+  }
+}
+function expandRanks(r) {
+  const out = [];
+  for (let t of r.toLowerCase().replace(/\s+/g, "").split(",")) {
+    let m;
+    if (t === "scopus") out.push("scopus");
+    else if ((m = t.match(/^(sinta|s)(\d)(?:-(\d))?$/))) { for (let i = +m[2]; i <= +(m[3] || m[2]); i++) out.push("sinta" + i); }
+    else if ((m = t.match(/^(?:scopus-?)?q(\d)(?:-(\d))?$/))) { for (let i = +m[1]; i <= +(m[2] || m[1]); i++) out.push("q" + i); }
+  }
+  return out;
+}
+function renderSettingsForm(s) {
+  const v = s.values || {};
+  let html = "", group = "";
+  for (const d of s.definitions || []) {
+    if (d.group !== group) { group = d.group; html += `<h3 style="font-size:15px;margin:18px 0 4px">${esc(group)}</h3>`; }
+    const id = "set_" + d.key;
+    html += '<div class="field">';
+    if (d.kind === "bool") {
+      html += `<label style="font-weight:600;display:flex;gap:6px;align-items:center"><input type="checkbox" id="${id}" data-key="${d.key}" data-kind="bool" ${v[d.key] ? "checked" : ""}> ${esc(d.label)}</label>`;
+    } else {
+      const type = d.kind === "int" ? "number" : d.kind === "secret" ? "password" : "text";
+      const ph = d.kind === "secret" ? (v[d.key + "_set"] ? "sudah diisi, kosongkan untuk tetap" : "belum diisi") : "";
+      const val = d.kind === "secret" ? "" : esc(v[d.key] ?? "");
+      const lim = d.kind === "int" ? ` min="${d.min || ""}" max="${d.max || ""}"` : "";
+      html += `<label for="${id}">${esc(d.label)}</label><input type="${type}" id="${id}" data-key="${d.key}" data-kind="${d.kind}" value="${val}" placeholder="${esc(ph)}" autocomplete="off"${lim}>`;
+      if (d.kind === "secret" && v[d.key + "_set"]) html += `<label style="font-weight:400" class="muted"><input type="checkbox" data-clear="${d.key}"> Hapus kunci yang tersimpan</label>`;
+    }
+    if (d.help) html += `<div class="help">${esc(d.help)}</div>`;
+    html += "</div>";
+  }
+  $("#settingsForm").innerHTML = html;
+}
+$("#saveSettings").onclick = async () => {
+  const body = {};
+  document.querySelectorAll("#settingsForm [data-key]").forEach(el => {
+    const k = el.dataset.key, kind = el.dataset.kind;
+    if (kind === "bool") body[k] = el.checked;
+    else if (kind === "int") body[k] = el.value === "" ? null : +el.value;
+    else if (kind === "secret") { if (el.value) body[k] = el.value; }
+    else body[k] = el.value;
+  });
+  document.querySelectorAll("#settingsForm [data-clear]:checked").forEach(el => body[el.dataset.clear] = null);
+  $("#settingsMsg").textContent = "Menyimpan...";
+  try {
+    await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    $("#settingsMsg").innerHTML = '<span class="ok">Tersimpan. Berlaku untuk pencarian berikutnya.</span>';
+    prefilled = false;
+    await loadSettings();
+  } catch (err) { $("#settingsMsg").textContent = err.message; }
+};
+$("#checkSources").onclick = async () => {
+  const btn = $("#checkSources");
+  btn.disabled = true;
+  $("#sourceResult").textContent = "Mengecek, bisa sampai satu menit...";
+  try {
+    const { sources } = await api("/api/sources/check", { method: "POST" });
+    $("#sourceResult").innerHTML = '<table class="src">' + sources.map(c => {
+      const cls = c.status === "ok" ? "ok" : c.status === "gagal" ? "err" : "muted";
+      return `<tr><td><b>${esc(c.name)}</b></td><td class="${cls}">${esc(c.status)}</td><td class="muted">${esc(c.detail)}${c.elapsed ? " (" + esc(c.elapsed) + ")" : ""}</td></tr>`;
+    }).join("") + "</table>";
+  } catch (err) { $("#sourceResult").textContent = err.message; }
+  btn.disabled = false;
+};
+function showTab(name) {
+  $("#main").classList.toggle("hidden", name !== "main");
+  $("#settingsPage").classList.toggle("hidden", name !== "settingsPage");
+  document.querySelectorAll("nav.tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+}
+document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+document.querySelectorAll("[data-goto]").forEach(b => b.onclick = () => showTab(b.dataset.goto));
 loadHistory(); loadStats(); loadSettings();
 </script>
 </body>

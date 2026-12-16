@@ -126,3 +126,66 @@ func TestLiveSinta(t *testing.T) {
 		t.Fatal("tingkat SINTA tidak terbaca; pola halaman SINTA mungkin berubah")
 	}
 }
+
+func unpaywallEmail() string {
+	if e := os.Getenv("UNPAYWALL_EMAIL"); e != "" {
+		return e
+	}
+	return os.Getenv("CROSSREF_MAILTO")
+}
+
+func TestLiveUnpaywall(t *testing.T) {
+	mail := unpaywallEmail()
+	if mail == "" {
+		t.Skip("UNPAYWALL_EMAIL dan CROSSREF_MAILTO kosong")
+	}
+	ctx := liveCtx(t)
+	u := &Unpaywall{Client: liveClient(), Email: mail}
+	isOA, locs, err := u.Lookup(ctx, "10.29207/resti.v3i1.777")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isOA || len(locs) == 0 {
+		t.Fatalf("artikel RESTI seharusnya open access, dapat isOA=%v lokasi=%d", isOA, len(locs))
+	}
+	t.Logf("lokasi open access: %+v", locs[0])
+}
+
+// Tautan PDF di Crossref untuk artikel ini memakai host yang sudah tidak ada;
+// pengunduh harus menemukan PDF lewat halaman artikel (citation_pdf_url).
+func TestLivePDFFallback(t *testing.T) {
+	ctx := liveCtx(t)
+	client := liveClient()
+	cr := &Crossref{Client: client, Mailto: os.Getenv("CROSSREF_MAILTO")}
+	a, err := cr.LookupDOI(ctx, "10.29207/resti.v3i1.777")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &PDFDownloader{Client: client, Dir: t.TempDir()}
+	if mail := unpaywallEmail(); mail != "" {
+		d.Unpaywall = &Unpaywall{Client: client, Email: mail}
+	}
+	path, err := d.Download(ctx, a)
+	if err != nil {
+		t.Fatalf("PDF tidak terunduh: %v (tautan Crossref: %s)", err, a.PDFURL)
+	}
+	t.Logf("PDF terunduh dari %s ke %s", a.PDFURL, path)
+}
+
+func TestLiveGaruda(t *testing.T) {
+	ctx := liveCtx(t)
+	g := &Garuda{Client: liveClient()}
+	hits, err := g.SearchWeb(ctx, "sistem informasi", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) == 0 {
+		t.Fatal("Garuda tidak mengembalikan tautan artikel (pola halaman mungkin berubah)")
+	}
+	for i, h := range hits {
+		if i == 5 {
+			break
+		}
+		t.Logf("%s", h.URL)
+	}
+}

@@ -2,7 +2,9 @@ package services
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"time"
 
 	"github.com/goravel/framework/contracts/database/orm"
 
@@ -31,21 +33,27 @@ func (s *ArticleStore) Known(_ context.Context, a jurnal.Article) bool {
 }
 
 func (s *ArticleStore) Save(ctx context.Context, a jurnal.Article) error {
-	m := models.FromJurnal(s.SearchID, a)
 	// Pakai ulang PDF yang sudah pernah diunduh untuk artikel yang sama.
 	var old models.Article
-	if m.Doi != "" {
-		_ = facades.Orm().Query().Where("doi = ? AND pdf_path <> ''", m.Doi).First(&old)
+	if doi := jurnal.NormalizeDOI(a.DOI); doi != "" {
+		_ = facades.Orm().Query().Where("doi = ? AND pdf_path <> ''", doi).First(&old)
 	}
-	if old.PdfPath != "" {
-		m.PdfPath = old.PdfPath
-	} else if s.PDF != nil && a.IsOA && a.PDFURL != "" {
-		if path, err := s.PDF.Download(ctx, a); err == nil {
-			m.PdfPath = path
-		} else if s.OnWarn != nil {
+	pdfPath := old.PdfPath
+	if pdfPath != "" {
+		a.IsOA = true
+	} else if s.PDF != nil {
+		path, err := s.PDF.Download(ctx, &a)
+		switch {
+		case err == nil:
+			pdfPath = path
+		case errors.Is(err, jurnal.ErrNotOA):
+			// Artikel berbayar: cukup tautannya yang dicatat.
+		case s.OnWarn != nil:
 			s.OnWarn("PDF tidak diunduh (" + shorten(a.Title, 60) + "): " + err.Error())
 		}
 	}
+	m := models.FromJurnal(s.SearchID, a)
+	m.PdfPath = pdfPath
 	return facades.Orm().Query().Create(&m)
 }
 
@@ -91,7 +99,7 @@ func (JournalStore) Remember(_ context.Context, info jurnal.JournalInfo) error {
 		return err
 	}
 	merged := jurnal.MergeJournal(toInfo(row), info)
-	row.Name, row.Sinta, row.Scopus, row.Origin = merged.Name, merged.Sinta, merged.Scopus, merged.Origin
+	row.Name, row.Sinta, row.Scopus, row.Quartile, row.Origin = merged.Name, merged.Sinta, merged.Scopus, merged.Quartile, merged.Origin
 	return facades.Orm().Query().Save(&row)
 }
 
@@ -102,7 +110,14 @@ func (JournalStore) Journals(_ context.Context, f jurnal.RankFilter, topic strin
 	}
 	var rankConds []string
 	var args []any
-	if f.Scopus {
+	if len(f.Quartiles) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(f.Quartiles)), ",")
+		rankConds = append(rankConds, "(scopus = ? AND quartile IN ("+ph+"))")
+		args = append(args, true)
+		for _, q := range f.Quartiles {
+			args = append(args, q)
+		}
+	} else if f.Scopus {
 		rankConds = append(rankConds, "scopus = ?")
 		args = append(args, true)
 	}
@@ -135,26 +150,59 @@ func (JournalStore) Journals(_ context.Context, f jurnal.RankFilter, topic strin
 }
 
 func toInfo(r models.Journal) jurnal.JournalInfo {
-	return jurnal.JournalInfo{ISSN: r.Issn, Name: r.Name, Sinta: r.Sinta, Scopus: r.Scopus, Origin: r.Origin}
+	return jurnal.JournalInfo{ISSN: r.Issn, Name: r.Name, Sinta: r.Sinta, Scopus: r.Scopus, Quartile: r.Quartile, Origin: r.Origin}
 }
 
-// ImportJournals menyimpan daftar jurnal hasil impor. Mengembalikan jumlah baris.
+// ImportJournals menyimpan daftar jurnal hasil impor. Mengembalikan jumlah
+// ISSN yang disimpan. Memakai upsert berkelompok supaya daftar besar (SJR,
+// Scopus: puluhan ribu ISSN) selesai dalam hitungan detik.
 func ImportJournals(list []jurnal.JournalInfo) (int, error) {
-	n := 0
+	merged := map[string]jurnal.JournalInfo{}
+	var order []string
+	for _, info := range list {
+		issn := jurnal.NormalizeISSN(info.ISSN)
+		if issn == "" {
+			continue
+		}
+		info.ISSN = issn
+		if _, ok := merged[issn]; !ok {
+			order = append(order, issn)
+		}
+		merged[issn] = jurnal.MergeJournal(merged[issn], info)
+	}
+	const batch = 200
+	now := time.Now()
 	err := facades.Orm().Transaction(func(tx orm.Query) error {
-		for _, info := range list {
-			var row models.Journal
-			if err := tx.Where("issn = ?", info.ISSN).FirstOrNew(&row, models.Journal{Issn: info.ISSN}); err != nil {
+		for i := 0; i < len(order); i += batch {
+			chunk := order[i:min(i+batch, len(order))]
+			var sb strings.Builder
+			sb.WriteString("INSERT INTO journals (issn, name, sinta, scopus, quartile, origin, created_at, updated_at) VALUES ")
+			args := make([]any, 0, len(chunk)*8)
+			for k, issn := range chunk {
+				if k > 0 {
+					sb.WriteString(",")
+				}
+				sb.WriteString("(?,?,?,?,?,?,?,?)")
+				j := merged[issn]
+				args = append(args, j.ISSN, j.Name, j.Sinta, j.Scopus, j.Quartile, j.Origin, now, now)
+			}
+			sb.WriteString(` ON CONFLICT(issn) DO UPDATE SET
+				name = CASE WHEN journals.name = '' THEN excluded.name ELSE journals.name END,
+				sinta = CASE WHEN excluded.sinta > 0 THEN excluded.sinta ELSE journals.sinta END,
+				scopus = (journals.scopus OR excluded.scopus),
+				quartile = CASE WHEN excluded.quartile > 0 THEN excluded.quartile ELSE journals.quartile END,
+				origin = CASE WHEN journals.origin = '' THEN excluded.origin
+					WHEN instr(journals.origin, excluded.origin) > 0 THEN journals.origin
+					ELSE journals.origin || ',' || excluded.origin END,
+				updated_at = excluded.updated_at`)
+			if _, err := tx.Exec(sb.String(), args...); err != nil {
 				return err
 			}
-			merged := jurnal.MergeJournal(toInfo(row), info)
-			row.Name, row.Sinta, row.Scopus, row.Origin = merged.Name, merged.Sinta, merged.Scopus, merged.Origin
-			if err := tx.Save(&row); err != nil {
-				return err
-			}
-			n++
 		}
 		return nil
 	})
-	return n, err
+	if err != nil {
+		return 0, err
+	}
+	return len(order), nil
 }

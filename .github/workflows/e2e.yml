@@ -1,0 +1,79 @@
+name: Uji end to end
+
+# Uji ke internet sungguhan: Crossref selalu; OpenAlex, Brave dan SearXNG
+# hanya bila secret OPENALEX_API_KEY, BRAVE_API_KEY atau SEARXNG_URL diisi.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      topik:
+        description: Topik pencarian
+        default: sistem informasi
+      jumlah:
+        description: Jumlah artikel
+        default: "3"
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CROSSREF_MAILTO: ${{ secrets.CROSSREF_MAILTO }}
+  OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+  BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
+  SEARXNG_URL: ${{ secrets.SEARXNG_URL }}
+
+jobs:
+  sumber:
+    name: Sumber data (Crossref, OpenAlex, Brave, SearXNG)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -tags live -count=1 -v -run 'Live(Crossref|OpenAlex|Brave|SearXNG)$' ./pkg/jurnal/
+
+  sinta:
+    name: Cek halaman SINTA (eksperimental)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Situs SINTA bisa berubah atau menolak robot; kegagalan di sini
+    # ditandai tapi tidak menggagalkan seluruh uji.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -tags live -count=1 -v -run 'LiveSinta$' ./pkg/jurnal/
+
+  aplikasi:
+    name: Aplikasi penuh (CLI, database, ekspor, PDF, server web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Jalankan scripts/e2e.sh
+        env:
+          E2E_DIR: ${{ runner.temp }}/e2e
+          E2E_TOPIC: ${{ inputs.topik || 'sistem informasi' }}
+          E2E_TARGET: ${{ inputs.jumlah || '3' }}
+        run: mkdir -p "$E2E_DIR" && ./scripts/e2e.sh
+      - name: Simpan hasil dan log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hasil-e2e
+          path: |
+            ${{ runner.temp }}/e2e/*.log
+            ${{ runner.temp }}/e2e/data/ekspor/
+            ${{ runner.temp }}/e2e/data/storage/logs/
+          if-no-files-found: ignore
+          retention-days: 7

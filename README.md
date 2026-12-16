@@ -184,6 +184,17 @@ make build    # executable untuk sistem saat ini
 make dist VERSION=v0.1.0   # executable untuk Windows, macOS, Linux (amd64 dan arm64) di folder dist/
 ```
 
+### Uji end to end
+
+`scripts/e2e.sh` menguji aplikasi penuh ke internet sungguhan: impor daftar jurnal, pencarian lewat CLI ke Crossref, isi database, berkas BibTeX dan RIS, unduhan PDF open access, lalu server web dan API-nya. Uji per sumber ada di `pkg/jurnal/live_test.go`:
+
+```bash
+./scripts/e2e.sh                                   # aplikasi penuh
+go test -tags live -v -run Live ./pkg/jurnal/      # tiap sumber data
+```
+
+Di GitHub, workflow **Uji end to end** menjalankan keduanya setiap push, pull request, atau lewat tombol *Run workflow* (bisa memilih topik dan jumlah). OpenAlex, Brave, dan SearXNG ikut diuji bila secret `OPENALEX_API_KEY`, `BRAVE_API_KEY`, atau `SEARXNG_URL` diisi di *Settings > Secrets and variables > Actions*. Pengecekan halaman SINTA berjalan sebagai uji terpisah yang tidak menggagalkan keseluruhan, karena situsnya bisa berubah.
+
 Driver SQLite yang dipakai ([ncruces/go-sqlite3](https://github.com/ncruces/go-sqlite3)) murni Go, jadi cross-compile cukup dengan `GOOS` dan `GOARCH`.
 
 Rilis otomatis: push tag `v*` (misalnya `git tag v0.1.0 && git push --tags`) dan GitHub Actions akan membangun semua executable lalu mengunggahnya ke Releases.

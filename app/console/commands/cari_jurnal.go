@@ -41,6 +41,9 @@ func (r *CariJurnal) Extend() command.Extend {
 }
 
 func (r *CariJurnal) Handle(ctx console.Context) error {
+	if err := services.EnsureDatabase(); err != nil {
+		return err
+	}
 	filter, err := jurnal.ParseRankFilter(ctx.Option("jenis"))
 	if err != nil {
 		ctx.Error(err.Error())

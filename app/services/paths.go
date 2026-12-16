@@ -3,6 +3,8 @@ package services
 import (
 	"path/filepath"
 
+	"github.com/sodikinnaa/cari-jurnal/app/facades"
+
 	"github.com/sodikinnaa/cari-jurnal/internal/datahome"
 )
 
@@ -14,3 +16,9 @@ func PDFDir() string { return filepath.Join(DataDir(), "pdf") }
 
 // ExportDir folder tempat berkas ekspor (BibTeX/RIS) dari CLI disimpan.
 func ExportDir() string { return filepath.Join(DataDir(), "ekspor") }
+
+// EnsureDatabase menyiapkan tabel database. Perintah CLI memanggilnya karena
+// bisa dipakai sebelum aplikasi web pernah dibuka (yang memigrasi otomatis).
+func EnsureDatabase() error {
+	return facades.Artisan().Call("migrate")
+}

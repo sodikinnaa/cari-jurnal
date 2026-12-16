@@ -7,6 +7,7 @@ import (
 	"github.com/goravel/framework/contracts/console/command"
 
 	"github.com/sodikinnaa/cari-jurnal/app/services"
+	"github.com/sodikinnaa/cari-jurnal/internal/datahome"
 	"github.com/sodikinnaa/cari-jurnal/pkg/jurnal"
 )
 
@@ -30,12 +31,16 @@ func (r *JurnalImpor) Extend() command.Extend {
 }
 
 func (r *JurnalImpor) Handle(ctx console.Context) error {
+	if err := services.EnsureDatabase(); err != nil {
+		return err
+	}
 	kind := jurnal.ListKind(ctx.Option("jenis"))
 	if kind != jurnal.ListScopus && kind != jurnal.ListSinta {
 		ctx.Error("jenis harus scopus atau sinta")
 		return nil
 	}
-	list, err := jurnal.ImportFile(ctx.Option("berkas"), kind)
+	berkas := datahome.Resolve(ctx.Option("berkas"))
+	list, err := jurnal.ImportFile(berkas, kind)
 	if err != nil {
 		ctx.Error(err.Error())
 		return nil
@@ -44,6 +49,6 @@ func (r *JurnalImpor) Handle(ctx console.Context) error {
 	if err != nil {
 		return err
 	}
-	ctx.Info(fmt.Sprintf("%d ISSN diimpor dari %s", n, ctx.Option("berkas")))
+	ctx.Info(fmt.Sprintf("%d ISSN diimpor dari %s", n, berkas))
 	return nil
 }

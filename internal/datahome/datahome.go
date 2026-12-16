@@ -33,11 +33,24 @@ func Dir() string {
 	return filepath.Join(home, "CariJurnal")
 }
 
+// StartDir adalah folder kerja saat program dijalankan, sebelum pindah ke
+// folder data. Dipakai untuk membaca path relatif dari perintah CLI.
+var StartDir string
+
+// Resolve mengubah path relatif (dari sudut folder kerja awal) menjadi absolut.
+func Resolve(path string) string {
+	if path == "" || filepath.IsAbs(path) || StartDir == "" {
+		return path
+	}
+	return filepath.Join(StartDir, path)
+}
+
 func init() {
 	// Saat uji (go test) jangan pindah folder.
 	if support.RuntimeMode == support.RuntimeTest {
 		return
 	}
+	StartDir, _ = os.Getwd()
 	dir := Dir()
 	for _, d := range []string{dir, filepath.Join(dir, "pdf"), filepath.Join(dir, "storage", "logs")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

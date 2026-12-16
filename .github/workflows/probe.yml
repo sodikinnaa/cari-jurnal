@@ -1,0 +1,30 @@
+name: Probe sumber (sementara)
+on:
+  push:
+    paths: [.github/workflows/probe.yml]
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe
+        run: |
+          UA="CariJurnal/0.1 (+https://github.com/sodikinnaa/cari-jurnal)"
+          p() { echo; echo "################ $1"; curl -sS -L -A "$UA" -D /tmp/h -o /tmp/b --max-time 30 "$1" || true; head -20 /tmp/h; echo "--- body ($(wc -c </tmp/b) bytes)"; head -c "${2:-3000}" /tmp/b | tr -s '\n' | cut -c1-400; echo; }
+          g() { echo; echo "################ GREP $1 :: $2"; curl -sS -L -A "$UA" --max-time 30 "$1" | tr '\n' ' ' | grep -oE "$2" | head -${3:-40}; }
+          p https://sinta.kemdiktisaintek.go.id/robots.txt
+          p "https://sinta.kemdiktisaintek.go.id/journals?q=2580-0760" 1500
+          p https://garuda.kemdiktisaintek.go.id/robots.txt
+          p "https://garuda.kemdiktisaintek.go.id/documents?q=sistem+informasi" 200
+          g "https://garuda.kemdiktisaintek.go.id/documents?q=sistem+informasi" '<a[^>]{0,200}(title-article|documents/detail|doi)[^>]{0,200}>[^<]{0,200}' 30
+          g "https://garuda.kemdiktisaintek.go.id/documents?q=sistem+informasi" 'class="[^"]{0,60}"' 80
+          p "https://garuda.kemdiktisaintek.go.id/journal?q=2580-0760" 200
+          g "https://garuda.kemdiktisaintek.go.id/journal?q=2580-0760" '.{0,200}(Sinta|SINTA|S[1-6]|Accredited|ISSN)[^<]{0,200}' 40
+          p https://www.scimagojr.com/robots.txt
+          curl -sS -L -A "$UA" --max-time 60 -o /tmp/sjr.csv "https://www.scimagojr.com/journalrank.php?out=xls" -D /tmp/h || true; head -15 /tmp/h; echo "SJR bytes: $(wc -c </tmp/sjr.csv)"; head -3 /tmp/sjr.csv | cut -c1-600
+          p "https://api.unpaywall.org/v2/10.29207/resti.v3i1.777?email=test@example.com" 1500
+          p "https://api.unpaywall.org/v2/10.29207/resti.v3i1.777?email=cari-jurnal-ci@users.noreply.github.com" 1500
+          p "http://www.jurnal.iaii.or.id/index.php/RESTI/article/download/777/119" 300
+          p "https://jurnal.iaii.or.id/index.php/RESTI/article/view/777" 200
+          g "https://jurnal.iaii.or.id/index.php/RESTI/article/view/777" '<meta name="citation_pdf_url"[^>]*>' 5
+          p https://jurnal.iaii.or.id/robots.txt

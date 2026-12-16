@@ -97,7 +97,8 @@ curl -fs "$URL/api/searches/$ID/export/bibtex" | grep -q '^@article{' || fail "e
 curl -fs "$URL/api/searches/$ID/export/ris" | grep -q '^TY  - JOUR' || fail "ekspor RIS lewat API gagal"
 pdf=$(curl -fs "$URL/api/searches/$ID" | jq -r '[.articles[] | select(.pdf_path != "") | .pdf_path][0] // empty')
 if [ -n "$pdf" ]; then
-  curl -fs "$URL/pdf/$(basename "$pdf")" | head -c 4 | grep -q '%PDF' || fail "PDF tidak bisa dibuka lewat /pdf"
+  curl -fs -o "$WORK/lewat-web.pdf" "$URL/pdf/$(basename "$pdf")" || fail "PDF tidak bisa dibuka lewat /pdf"
+  head -c 4 "$WORK/lewat-web.pdf" | grep -q '%PDF' || fail "/pdf tidak mengirim berkas PDF"
 fi
 
 step "Hasil"

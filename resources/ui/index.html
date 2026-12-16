@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cari Jurnal</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2433; --muted:#5f6b7a; --line:#e3e7ee; --accent:#1f5fbf; --ok:#1d7a46; --warn:#a15c00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171c; --card:#1c2027; --text:#e7ebf1; --muted:#9aa5b4; --line:#2c323c; --accent:#6aa0f0; --ok:#5cc28a; --warn:#e3a54a; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:20px 24px 8px; }
+  header h1 { margin:0; font-size:22px; }
+  header p { margin:4px 0 0; color:var(--muted); }
+  main { display:grid; grid-template-columns: 360px 1fr; gap:16px; padding:16px 24px 32px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:16px; margin:0 0 12px; }
+  label { display:block; font-weight:600; margin:10px 0 4px; }
+  input[type=text], input[type=number], select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--text); font:inherit; }
+  .row { display:flex; gap:8px; }
+  .checks { display:flex; flex-wrap:wrap; gap:6px 14px; }
+  .checks label { font-weight:400; margin:0; display:flex; align-items:center; gap:5px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  .muted { color:var(--muted); font-size:13px; }
+  .err { color:#c0392b; font-size:14px; margin-top:8px; }
+  ul.list { list-style:none; margin:0; padding:0; }
+  ul.list li { padding:8px 6px; border-bottom:1px solid var(--line); cursor:pointer; border-radius:6px; }
+  ul.list li:hover, ul.list li.active { background:rgba(127,127,127,.1); }
+  .badge { display:inline-block; font-size:12px; padding:1px 8px; border-radius:20px; border:1px solid var(--line); margin-left:4px; white-space:nowrap; }
+  .badge.scopus { color:var(--warn); border-color:var(--warn); }
+  .badge.sinta { color:var(--ok); border-color:var(--ok); }
+  .bar { height:8px; background:var(--line); border-radius:8px; overflow:hidden; margin:8px 0; }
+  .bar > div { height:100%; background:var(--accent); width:0; transition:width .4s; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; vertical-align:top; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { font-size:13px; color:var(--muted); font-weight:600; }
+  td .title { font-weight:600; }
+  pre.log { max-height:180px; overflow:auto; background:rgba(127,127,127,.08); padding:10px; border-radius:8px; font-size:12px; white-space:pre-wrap; }
+  a { color:var(--accent); }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cari Jurnal</h1>
+  <p>Cari artikel dari jurnal terindeks SINTA dan Scopus secara otomatis. Semua data tersimpan di laptopmu.</p>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>Pencarian baru</h2>
+      <form id="form">
+        <label for="topic">Topik atau kata kunci</label>
+        <input type="text" id="topic" required placeholder="misalnya: analisis sentimen ulasan aplikasi">
+        <label for="target">Jumlah artikel yang dicari</label>
+        <input type="number" id="target" min="1" max="500" value="20" required>
+        <label>Jenis jurnal</label>
+        <div class="checks" id="ranks">
+          <label><input type="checkbox" value="scopus" checked> Scopus</label>
+          <label><input type="checkbox" value="sinta1" checked> SINTA 1</label>
+          <label><input type="checkbox" value="sinta2" checked> SINTA 2</label>
+          <label><input type="checkbox" value="sinta3"> SINTA 3</label>
+          <label><input type="checkbox" value="sinta4"> SINTA 4</label>
+          <label><input type="checkbox" value="sinta5"> SINTA 5</label>
+          <label><input type="checkbox" value="sinta6"> SINTA 6</label>
+        </div>
+        <label>Tahun terbit</label>
+        <div class="row">
+          <input type="number" id="yearFrom" placeholder="dari" min="1900" max="2100">
+          <input type="number" id="yearTo" placeholder="sampai" min="1900" max="2100">
+        </div>
+        <div class="checks" style="margin-top:10px">
+          <label><input type="checkbox" id="onlyOA"> Hanya open access (PDF bisa diunduh)</label>
+        </div>
+        <div style="margin-top:14px"><button type="submit" id="submit">Mulai cari</button></div>
+        <div class="err" id="formErr"></div>
+      </form>
+    </div>
+    <div class="card">
+      <h2>Riwayat</h2>
+      <ul class="list" id="history"><li class="muted">Belum ada pencarian.</li></ul>
+    </div>
+    <div class="card">
+      <h2>Daftar jurnal lokal</h2>
+      <p class="muted" id="stats">Memuat...</p>
+      <p class="muted">Impor "Scopus Source List" dari Elsevier atau daftar jurnal SINTA (CSV/XLSX) supaya verifikasi peringkat lebih lengkap dan cepat.</p>
+      <form id="importForm">
+        <div class="row">
+          <select id="kind"><option value="scopus">Daftar Scopus</option><option value="sinta">Daftar SINTA</option></select>
+        </div>
+        <div style="margin:8px 0"><input type="file" id="file" accept=".csv,.xlsx,.tsv,.txt" required></div>
+        <button type="submit" class="ghost">Impor</button>
+        <div class="err" id="importMsg"></div>
+      </form>
+    </div>
+    <div class="card">
+      <h2>Sumber aktif</h2>
+      <div id="settings" class="muted">Memuat...</div>
+    </div>
+  </section>
+  <section>
+    <div class="card" id="detail">
+      <p class="muted">Pilih pencarian di riwayat, atau mulai pencarian baru.</p>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let current = null, timer = null;
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || ("Galat " + res.status));
+  return body;
+}
+function rankBadges(a) {
+  let out = "";
+  if (a.scopus) out += '<span class="badge scopus">Scopus</span>';
+  if (a.sinta > 0) out += '<span class="badge sinta">SINTA ' + a.sinta + '</span>';
+  return out;
+}
+function rankText(r) {
+  if (!r) return "SINTA/Scopus apa pun";
+  return r.split(",").map(x => x === "scopus" ? "Scopus" : x.replace("sinta", "S")).join(", ");
+}
+
+async function loadHistory() {
+  const { data } = await api("/api/searches");
+  const ul = $("#history");
+  if (!data || !data.length) { ul.innerHTML = '<li class="muted">Belum ada pencarian.</li>'; return; }
+  ul.innerHTML = data.map(s => `<li data-id="${s.id}" class="${s.id === current ? "active" : ""}">
+    <div><b>${esc(s.topic)}</b></div>
+    <div class="muted">${s.found}/${s.target} artikel · ${esc(rankText(s.ranks))} · ${esc(s.status)}</div></li>`).join("");
+  ul.querySelectorAll("li[data-id]").forEach(li => li.onclick = () => show(+li.dataset.id));
+}
+
+async function show(id) {
+  current = id;
+  clearTimeout(timer);
+  const { data: s, articles } = await api("/api/searches/" + id);
+  const pct = Math.min(100, Math.round((s.found / s.target) * 100));
+  const running = s.status === "berjalan" || s.status === "menunggu";
+  $("#detail").innerHTML = `
+    <h2>${esc(s.topic)}</h2>
+    <div class="muted">${esc(rankText(s.ranks))}${s.year_from ? " · dari " + s.year_from : ""}${s.year_to ? " · sampai " + s.year_to : ""}${s.only_oa ? " · hanya open access" : ""}</div>
+    <div class="bar"><div style="width:${pct}%"></div></div>
+    <div><b>${s.found}</b> dari ${s.target} artikel · status: ${esc(s.status)}</div>
+    <div class="muted">${esc(s.message || "")}</div>
+    <div class="actions">
+      ${running ? '<button class="ghost" id="cancel">Hentikan</button>' : ""}
+      <a href="/api/searches/${s.id}/export/bibtex"><button class="ghost">Unduh BibTeX</button></a>
+      <a href="/api/searches/${s.id}/export/ris"><button class="ghost">Unduh RIS</button></a>
+    </div>
+    <details ${running ? "open" : ""}><summary class="muted">Catatan proses</summary><pre class="log">${esc(s.log || "")}</pre></details>
+    <table>
+      <thead><tr><th>#</th><th>Artikel</th><th>Peringkat</th><th>Tautan</th></tr></thead>
+      <tbody>${(articles || []).map((a, i) => {
+        let authors = []; try { authors = JSON.parse(a.authors || "[]") || []; } catch (e) {}
+        const pdf = a.pdf_path ? `<a href="/pdf/${encodeURIComponent(a.pdf_path.split(/[\\/]/).pop())}" target="_blank">PDF</a>` :
+                    (a.pdf_url ? `<a href="${esc(a.pdf_url)}" target="_blank" rel="noopener">PDF (online)</a>` : "");
+        return `<tr><td>${i + 1}</td>
+          <td><div class="title">${esc(a.title)}</div>
+              <div class="muted">${esc(authors.slice(0, 4).join(", "))}${authors.length > 4 ? " dkk." : ""} (${a.year || "-"})</div>
+              <div class="muted"><i>${esc(a.journal)}</i> ${a.issn ? "· ISSN " + esc(a.issn) : ""}</div></td>
+          <td>${rankBadges(a)}</td>
+          <td>${a.doi ? `<a href="https://doi.org/${esc(a.doi)}" target="_blank" rel="noopener">DOI</a><br>` : (a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">Halaman</a><br>` : "")}${pdf}</td></tr>`;
+      }).join("")}</tbody>
+    </table>`;
+  const c = $("#cancel");
+  if (c) c.onclick = async () => { await api(`/api/searches/${s.id}/cancel`, { method: "POST" }); show(s.id); };
+  loadHistory();
+  if (running) timer = setTimeout(() => show(id), 2000);
+}
+
+$("#form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("#formErr").textContent = "";
+  const ranks = [...document.querySelectorAll("#ranks input:checked")].map(x => x.value).join(",");
+  const body = {
+    topic: $("#topic").value, target: +$("#target").value, ranks,
+    year_from: +$("#yearFrom").value || 0, year_to: +$("#yearTo").value || 0, only_oa: $("#onlyOA").checked,
+  };
+  $("#submit").disabled = true;
+  try {
+    const { data } = await api("/api/searches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    await show(data.id);
+  } catch (err) { $("#formErr").textContent = err.message; }
+  $("#submit").disabled = false;
+};
+
+$("#importForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const fd = new FormData();
+  fd.append("kind", $("#kind").value);
+  fd.append("file", $("#file").files[0]);
+  $("#importMsg").textContent = "Mengimpor...";
+  try {
+    const r = await api("/api/journals/import", { method: "POST", body: fd });
+    $("#importMsg").textContent = r.imported + " ISSN diimpor.";
+    loadStats();
+  } catch (err) { $("#importMsg").textContent = err.message; }
+};
+
+async function loadStats() {
+  const s = await api("/api/journals/stats");
+  $("#stats").textContent = `${s.total} ISSN tersimpan (${s.scopus} Scopus, ${s.sinta} SINTA).`;
+}
+async function loadSettings() {
+  const s = await api("/api/settings");
+  const on = (b) => b ? "aktif" : "belum diatur";
+  $("#settings").innerHTML = `
+    Crossref: aktif${s.crossref_polite ? " (polite pool)" : ""}<br>
+    OpenAlex: ${on(s.openalex)}<br>
+    Brave Search (dorking): ${on(s.brave)}<br>
+    SearXNG (dorking): ${on(s.searxng)}<br>
+    Cek SINTA online: ${s.sinta_online ? "aktif" : "mati"}<br>
+    Unduh PDF open access: ${s.download_pdf ? "aktif" : "mati"}<br>
+    Folder data: <code>${esc(s.data_dir)}</code>`;
+}
+loadHistory(); loadStats(); loadSettings();
+</script>
+</body>
+</html>

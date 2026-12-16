@@ -1,0 +1,13 @@
+.idea
+.vscode
+.DS_Store
+.env
+.env.*
+!.env.example
+storage
+tmp
+dist/
+*.db
+*.db-journal
+/cari-jurnal
+/cari-jurnal.exe

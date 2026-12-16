@@ -3,6 +3,7 @@ package jurnal
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -387,5 +388,20 @@ func TestParseGaruda(t *testing.T) {
 	}
 	if strings.Join(urls, " ") != strings.Join(want, " ") {
 		t.Errorf("hasil Garuda:\n%v\nseharusnya\n%v", urls, want)
+	}
+}
+
+func TestToggleWWW(t *testing.T) {
+	cases := map[string]string{
+		"http://www.jurnal.iaii.or.id/index.php/RESTI/article/download/777/119": "http://jurnal.iaii.or.id/index.php/RESTI/article/download/777/119",
+		"https://jurnal.contoh.ac.id/a.pdf":                                     "https://www.jurnal.contoh.ac.id/a.pdf",
+	}
+	for in, want := range cases {
+		if got := toggleWWW(in); got != want {
+			t.Errorf("toggleWWW(%q) = %q, seharusnya %q", in, got, want)
+		}
+	}
+	if !hostNotFound(errors.New(`dial tcp: lookup www.x.id on 127.0.0.53:53: no such host`)) {
+		t.Error("galat DNS tidak dikenali")
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,11 +106,22 @@ func (d *PDFDownloader) Download(ctx context.Context, a *Article) (string, error
 	var lastErr error = fmt.Errorf("tidak ada tautan PDF")
 	tried := 0
 	try := func(u string) bool {
-		if tried >= 6 {
+		if tried >= 8 {
 			return false
 		}
 		tried++
-		if err := d.fetch(ctx, u, path); err != nil {
+		err := d.fetch(ctx, u, path)
+		if err != nil && hostNotFound(err) {
+			// Banyak jurnal pindah dari www.domain ke domain (atau sebaliknya)
+			// tanpa memperbarui tautan di Crossref.
+			if alt := toggleWWW(u); alt != "" && tried < 8 {
+				tried++
+				if err2 := d.fetch(ctx, alt, path); err2 == nil {
+					u, err = alt, nil
+				}
+			}
+		}
+		if err != nil {
 			lastErr = err
 			return false
 		}
@@ -122,10 +135,17 @@ func (d *PDFDownloader) Download(ctx context.Context, a *Article) (string, error
 	}
 	// Cadangan: baca tautan PDF dari tag meta halaman artikel.
 	for _, page := range pages {
-		if tried >= 6 || strings.HasSuffix(strings.ToLower(page), ".pdf") {
+		if tried >= 8 || strings.HasSuffix(strings.ToLower(page), ".pdf") {
 			continue
 		}
 		body, err := d.Client.GetPage(ctx, page)
+		if err != nil && hostNotFound(err) {
+			if alt := toggleWWW(page); alt != "" {
+				if b2, err2 := d.Client.GetPage(ctx, alt); err2 == nil {
+					body, err, page = b2, nil, alt
+				}
+			}
+		}
 		if err != nil {
 			lastErr = err
 			continue
@@ -140,6 +160,29 @@ func (d *PDFDownloader) Download(ctx context.Context, a *Article) (string, error
 		}
 	}
 	return "", lastErr
+}
+
+// hostNotFound: nama host tidak terdaftar di DNS.
+func hostNotFound(err error) bool {
+	var dns *net.DNSError
+	if errors.As(err, &dns) && dns.IsNotFound {
+		return true
+	}
+	return strings.Contains(err.Error(), "no such host")
+}
+
+// toggleWWW menambah atau membuang awalan "www." pada host u.
+func toggleWWW(u string) string {
+	p, err := url.Parse(u)
+	if err != nil || p.Host == "" {
+		return ""
+	}
+	if strings.HasPrefix(p.Host, "www.") {
+		p.Host = strings.TrimPrefix(p.Host, "www.")
+	} else {
+		p.Host = "www." + p.Host
+	}
+	return p.String()
 }
 
 func (d *PDFDownloader) fetch(ctx context.Context, rawURL, path string) error {
